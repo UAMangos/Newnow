@@ -1,0 +1,17 @@
+<resources>
+    <style name="Theme.Invisible.DarkNeon" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#00F3FF</item>
+        <item name="android:colorBackground">#0A0E17</item>
+        <item name="android:windowBackground">@drawable/splash_bg</item>
+    </style>
+
+    <style name="Theme.Invisible.Splash" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_bg</item>
+        <item name="android:windowSplashScreenBackground">#0A0E17</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">#0A0E17</item>
+        <item name="android:navigationBarColor">#0A0E17</item>
+    </style>
+</resources>

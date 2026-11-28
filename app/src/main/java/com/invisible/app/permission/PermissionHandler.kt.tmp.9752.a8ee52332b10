@@ -1,0 +1,117 @@
+package com.invisible.app.permission
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageManagerCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
+class PermissionHandler(private val activity: Activity) {
+
+    fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
+
+    fun requestPermission(
+        permission: String,
+        rationaleMessage: String,
+        onGranted: () -> Unit,
+        onDenied: () -> Unit
+    ) {
+        if (hasPermission(permission)) {
+            onGranted()
+            return
+        }
+
+        if (ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)) {
+            showRationaleDialog(rationaleMessage) {
+                ActivityCompat.requestPermissions(activity, arrayOf(permission), 0)
+            } onDenied = {
+                onDenied()
+            }
+        } else {
+            ActivityCompat.requestPermissions(activity, arrayOf(permission), 0)
+        }
+    }
+
+    private fun showRationaleDialog(
+        message: String,
+        onRetry: () -> Unit,
+        onDenied: () -> Unit
+    ) {
+        androidx.appcompat.app.AlertDialog.Builder(activity)
+            .setTitle("Разрешение требуется")
+            .setMessage(message)
+            .setPositiveButton("Повторить") { _, _ -> onRetry() }
+            .setNegativeButton("Открыть настройки приложения") { _, _ ->
+                openAppSettings()
+                onDenied()
+            }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(android.net.Uri.fromParts("package", activity.packageName, null))
+        activity.startActivity(intent)
+    }
+
+    fun requestLocationPermission(
+        onGranted: () -> Unit,
+        onDenied: () -> Unit
+    ) {
+        val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+        val coarse = android.Manifest.permission.ACCESS_COARSE_LOCATION
+        if (hasPermission(fine) && hasPermission(coarse)) {
+            onGranted()
+            return
+        }
+        ActivityCompat.requestPermissions(activity, arrayOf(fine, coarse), 1)
+    }
+
+    fun requestBluetoothPermissions(
+        onGranted: () -> Unit,
+        onDenied: () -> Unit
+    ) {
+        val scan = android.Manifest.permission.BLUETOOTH_SCAN
+        val connect = android.Manifest.permission.BLUETOOTH_CONNECT
+        if (hasPermission(scan) && hasPermission(connect)) {
+            onGranted()
+            return
+        }
+        ActivityCompat.requestPermissions(activity, arrayOf(scan, connect), 2)
+    }
+
+    fun requestLocalNetworkPermission(
+        onGranted: () -> Unit,
+        onDenied: () -> Unit
+    ) {
+        val perm = "android.permission.ACCESS_LOCAL_NETWORK"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2 && hasPermission(perm)) {
+            onGranted()
+            return
+        }
+        ActivityCompat.requestPermissions(activity, arrayOf(perm), 3)
+    }
+
+    fun requestWifiPermissions(
+        onGranted: () -> Unit,
+        onDenied: () -> Unit
+    ) {
+        val wifiState = android.Manifest.permission.ACCESS_WIFI_STATE
+        val changeWifi = android.Manifest.permission.CHANGE_WIFI_STATE
+        val nearby = android.Manifest.permission.NEARBY_WIFI_DEVICES
+        if (hasPermission(wifiState) && hasPermission(changeWifi) && hasPermission(nearby)) {
+            onGranted()
+            return
+        }
+        ActivityCompat.requestPermissions(activity, arrayOf(wifiState, changeWifi, nearby), 4)
+    }
+}
