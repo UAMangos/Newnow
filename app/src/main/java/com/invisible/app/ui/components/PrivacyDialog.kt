@@ -43,7 +43,7 @@ fun PrivacyDialog(onAccept: () -> Unit) {
                 style = BodyStyle.copy(fontSize = 15.sp)
             )
             Spacer(Modifier.height(6.dp))
-            NeonButton("Понятно", NeonCyan, onAccept)
+            NeonButton("Понятно", NeonCyan, onClick = onAccept)
         }
     }
 }
