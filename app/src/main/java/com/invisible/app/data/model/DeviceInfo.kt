@@ -1,17 +1,19 @@
 package com.invisible.app.data.model
 
 data class DeviceInfo(
-    val name: String,
-    val model: String,
-    val cpuCores: Int,
-    val maxCpuFreq: Long,
-    val ramUsed: Long,
-    val ramTotal: Long,
-    val batteryLevel: Int,
-    val batteryTemp: Float,
-    val cpuFreqs: List<CpuFreq> = emptyList(),
-    val storageUsed: Long = 0,
-    val storageTotal: Long = 0
+    val deviceName: String,
+    val modelFriendly: String?,
+    val modelCode: String,
+    val manufacturer: String,
+    val processor: String,
+    val coresCount: Int,
+    val ramUsedMb: Long,
+    val ramTotalMb: Long,
+    val storageUsedGb: Double,
+    val storageTotalGb: Double,
+    val cpuFreqsMhz: List<Long?>,
+    val cpuTempC: Float?,
+    val batteryTempC: Float?,
+    val batteryPercent: Int,
+    val charging: Boolean
 )
-
-data class CpuFreq(val core: Int, val freqMhz: Long)

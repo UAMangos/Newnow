@@ -1,86 +1,93 @@
 package com.invisible.app.audio
 
-import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioTrack
-import android.os.VibrationEffect
-import android.os.Vibrator
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.sin
 import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.sin
 
-class AudioEngine(private val context: Context) {
+/**
+ * Звуки генерируются программно (без аудиофайлов).
+ */
+object AudioEngine {
 
-    private val sampleRate = 44100
-    private var track: AudioTrack? = null
+    private const val SR = 22050
 
-    private fun ensureTrack() {
-        if (track == null) {
-            track = AudioTrack(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build(),
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-                sampleRate * 2,
-                AudioTrack.MODE_STREAM,
-                AudioManager.AUDIO_SESSION_ID_GENERATE
-            )
-            track?.play()
+    @Volatile
+    var enabled: Boolean = true
+
+    private fun tone(freq: Double, ms: Int, volume: Double): ShortArray {
+        val n = SR * ms / 1000
+        val out = ShortArray(n)
+        var phase = 0.0
+        for (i in 0 until n) {
+            val p = i.toDouble() / n
+            phase += 2.0 * PI * freq / SR
+            val env = min(1.0, p * 25.0) * (1.0 - p) * (1.0 - p)
+            out[i] = (sin(phase) * env * volume * 32767.0).toInt().toShort()
         }
+        return out
     }
 
-    private fun release() {
-        track?.stop()
-        track?.release()
-        track = null
+    private fun play(samples: ShortArray) {
+        Thread {
+            try {
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SR)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(samples.size * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(samples, 0, samples.size)
+                track.play()
+                Thread.sleep(samples.size * 1000L / SR + 150L)
+                track.release()
+            } catch (_: Exception) {
+                // звук не критичен, приложение не должно падать
+            }
+        }.start()
     }
 
-    private fun writeTone(freq: Float, durationMs: Long, volume: Float) {
-        ensureTrack() ?: return
-        val frames = (sampleRate * durationMs / 1000).toInt()
-        val buffer = FloatArray(frames)
-        for (i in 0 until frames) {
-            val t = i / sampleRate.toFloat()
-            buffer[i] = volume * sin(2f * PI * freq * t).toFloat()
+    /** Мягкий сигнал при нажатии. */
+    fun click() {
+        if (!enabled) return
+        play(tone(784.0, 70, 0.35) + tone(1175.0, 140, 0.35))
+    }
+
+    /** Звук сонара, как на подводной лодке: пинг и два затухающих эха. */
+    fun sonar() {
+        if (!enabled) return
+        val total = SR * 1800 / 1000
+        val buf = DoubleArray(total)
+        fun addPing(startMs: Int, volume: Double) {
+            val start = SR * startMs / 1000
+            val n = SR * 420 / 1000
+            var phase = 0.0
+            for (i in 0 until n) {
+                val p = i.toDouble() / n
+                val f = 1250.0 - 350.0 * p
+                phase += 2.0 * PI * f / SR
+                val env = min(1.0, p * 40.0) * exp(-5.0 * p)
+                val idx = start + i
+                if (idx < total) buf[idx] += sin(phase) * env * volume
+            }
         }
-        val byteBuffer = ByteBuffer.allocate(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
-        for (sample in buffer) byteBuffer.putFloat(sample)
-        byteBuffer.flip()
-        track?.let { it.write(byteBuffer, 0, frames * 4) }
-    }
-
-    fun playTone(freq: Float, durationMs: Long, volume: Float = 0.5f) {
-        writeTone(freq, durationMs, volume)
-    }
-
-    fun playClick() {
-        playTone(880f, 50, 0.3f)
-    }
-
-    fun playPing() {
-        playTone(1200f, 150, 0.4f)
-    }
-
-    fun playHeartbeat() {
-        playTone(150f, 120, 0.6f)
-        try { Thread.sleep(120) } catch (_: InterruptedException) {}
-        playTone(180f, 120, 0.4f)
-    }
-
-    fun stop() {
-        release()
-    }
-
-    fun vibrateLight() {
-        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        vibrator.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE))
+        addPing(0, 0.55)
+        addPing(520, 0.22)
+        addPing(1000, 0.09)
+        play(ShortArray(total) { (buf[it].coerceIn(-1.0, 1.0) * 32767.0).toInt().toShort() })
     }
 }

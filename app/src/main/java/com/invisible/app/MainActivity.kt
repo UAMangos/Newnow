@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -16,7 +18,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.invisible.app.data.datastore.SettingsRepository
 import com.invisible.app.ui.components.PrivacyDialog
 import com.invisible.app.ui.navigation.AppNavGraph
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = BgVoid
                 ) {
-                    AppContent(activity = this@MainActivity)
+                    AppContent()
                 }
             }
         }
@@ -44,29 +45,22 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppContent(activity: MainActivity) {
+fun AppContent() {
     val context: Context = LocalContext.current
-    val isFirstLaunchFlow = SettingsRepository.isFirstLaunch(context)
-    val isFirstLaunch by isFirstLaunchFlow.collectAsState(initial = true)
-    var privacyAccepted by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val flow = remember { SettingsRepository.isFirstLaunch(context) }
+    // null = ещё читаем настройки (чтобы окно приватности не мигало при каждом запуске)
+    val firstLaunch by flow.collectAsState(initial = null)
+    var accepted by remember { mutableStateOf(false) }
 
-    if (isFirstLaunch && !privacyAccepted) {
-        PrivacyDialog(
+    when {
+        firstLaunch == null -> Box(Modifier.fillMaxSize().background(BgVoid))
+        firstLaunch == true && !accepted -> PrivacyDialog(
             onAccept = {
-                privacyAccepted = true
-                scope.launch {
-                    SettingsRepository.markFirstLaunchCompleted(context)
-                }
-            },
-            onDismiss = {
-                privacyAccepted = true
-                scope.launch {
-                    SettingsRepository.markFirstLaunchCompleted(context)
-                }
+                accepted = true
+                scope.launch { SettingsRepository.markFirstLaunchCompleted(context) }
             }
         )
-    } else {
-        AppNavGraph()
+        else -> AppNavGraph()
     }
 }
