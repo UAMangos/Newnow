@@ -1,0 +1,303 @@
+package com.invisible.app.data.system
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationListenerCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import kotlin.coroutines.resume
+
+data class WeatherData(
+    val tempC: Double,
+    val feelsC: Double,
+    val code: Int,
+    val isDay: Boolean,
+    val windKmh: Double
+)
+
+data class PlaceInfo(
+    val country: String,
+    val countryCode: String,
+    val city: String,
+    val district: String
+)
+
+data class WeatherReport(
+    val weather: WeatherData,
+    val place: PlaceInfo?,
+    val approximate: Boolean
+)
+
+enum class SceneKind { Clear, PartlyCloudy, Cloudy, Fog, Rain, Snow, Thunder }
+
+/**
+ * Погода без ключей и регистрации: Open-Meteo.
+ * Название места: OpenStreetMap Nominatim, запасной вариант — Geocoder телефона.
+ */
+object WeatherTools {
+
+    fun sceneOf(code: Int): SceneKind = when (code) {
+        0, 1 -> SceneKind.Clear
+        2 -> SceneKind.PartlyCloudy
+        3 -> SceneKind.Cloudy
+        45, 48 -> SceneKind.Fog
+        51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82 -> SceneKind.Rain
+        71, 73, 75, 77, 85, 86 -> SceneKind.Snow
+        95, 96, 99 -> SceneKind.Thunder
+        else -> SceneKind.Cloudy
+    }
+
+    fun isHeavy(code: Int): Boolean = code in listOf(63, 65, 66, 67, 81, 82, 75, 86, 95, 96, 99)
+
+    fun describe(code: Int): String = when (code) {
+        0 -> "Ясно"
+        1 -> "В основном ясно"
+        2 -> "Переменная облачность"
+        3 -> "Пасмурно"
+        45 -> "Туман"
+        48 -> "Изморозный туман"
+        51 -> "Лёгкая морось"
+        53 -> "Морось"
+        55 -> "Сильная морось"
+        56, 57 -> "Ледяная морось"
+        61 -> "Небольшой дождь"
+        63 -> "Дождь"
+        65 -> "Сильный дождь"
+        66, 67 -> "Ледяной дождь"
+        71 -> "Небольшой снег"
+        73 -> "Снег"
+        75 -> "Сильный снегопад"
+        77 -> "Снежная крупа"
+        80 -> "Небольшие ливни"
+        81 -> "Ливни"
+        82 -> "Сильные ливни"
+        85 -> "Снежные заряды"
+        86 -> "Сильные снежные заряды"
+        95 -> "Гроза"
+        96, 99 -> "Гроза с градом"
+        else -> "Погода неизвестна"
+    }
+
+    /** Флаг страны из двухбуквенного кода (UA -> флаг Украины). */
+    fun flagEmoji(countryCode: String): String {
+        val cc = countryCode.trim().uppercase()
+        if (cc.length != 2 || !cc.all { it in 'A'..'Z' }) return "🌍"
+        val sb = StringBuilder()
+        for (ch in cc) {
+            sb.appendCodePoint(0x1F1E6 + (ch - 'A'))
+        }
+        return sb.toString()
+    }
+
+    /** Определяет позицию, погоду и название места. Бросает IllegalStateException с понятным текстом. */
+    suspend fun load(context: Context): WeatherReport = withContext(Dispatchers.IO) {
+        val loc = findLocation(context)
+        val lat: Double
+        val lon: Double
+        var approx = false
+        if (loc != null) {
+            lat = loc.latitude
+            lon = loc.longitude
+        } else {
+            val ip = ipLocation()
+                ?: throw IllegalStateException(
+                    "Не удалось определить местоположение. Включите геолокацию и проверьте интернет."
+                )
+            lat = ip.first
+            lon = ip.second
+            approx = true
+        }
+        val weather = fetchWeather(lat, lon)
+            ?: throw IllegalStateException(
+                "Не удалось получить погоду. Проверьте интернет и нажмите «Обновить»."
+            )
+        val place = fetchPlace(context, lat, lon)
+        WeatherReport(weather, place, approx)
+    }
+
+    // ---------- местоположение ----------
+
+    @SuppressLint("MissingPermission")
+    private suspend fun findLocation(context: Context): Location? {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val fine = ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        // 1. последняя известная позиция, если она свежая
+        var best: Location? = null
+        try {
+            for (p in lm.getProviders(true)) {
+                val l = lm.getLastKnownLocation(p) ?: continue
+                val b = best
+                if (b == null || l.time > b.time) best = l
+            }
+        } catch (_: Exception) {
+        }
+        val known = best
+        val now = System.currentTimeMillis()
+        if (known != null && now - known.time < 20L * 60L * 1000L) return known
+
+        // 2. свежая позиция: сначала по сети (быстро, для города хватает), потом GPS
+        val providers = mutableListOf(LocationManager.NETWORK_PROVIDER)
+        if (fine) providers.add(LocationManager.GPS_PROVIDER)
+        for (p in providers) {
+            val enabled = try {
+                lm.isProviderEnabled(p)
+            } catch (_: Exception) {
+                false
+            }
+            if (!enabled) continue
+            val limit = if (p == LocationManager.NETWORK_PROVIDER) 8000L else 15000L
+            val fix = freshFix(lm, p, limit)
+            if (fix != null) return fix
+        }
+
+        // 3. устаревшая позиция лучше, чем ничего (но не старше 12 часов)
+        if (known != null && now - known.time < 12L * 60L * 60L * 1000L) return known
+        return null
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun freshFix(lm: LocationManager, provider: String, timeoutMs: Long): Location? {
+        var listener: LocationListenerCompat? = null
+        try {
+            return withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    val l = object : LocationListenerCompat {
+                        override fun onLocationChanged(loc: Location) {
+                            if (cont.isActive) cont.resume(loc)
+                        }
+                    }
+                    listener = l
+                    lm.requestLocationUpdates(provider, 0L, 0f, l, Looper.getMainLooper())
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        } finally {
+            val l = listener
+            if (l != null) {
+                try {
+                    lm.removeUpdates(l)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    /** Запасной вариант: примерное место по IP. */
+    private fun ipLocation(): Pair<Double, Double>? {
+        val body = httpGet("https://ipwho.is/") ?: return null
+        return try {
+            val o = JSONObject(body)
+            if (!o.optBoolean("success", false)) null
+            else Pair(o.getDouble("latitude"), o.getDouble("longitude"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------- погода ----------
+
+    private fun fetchWeather(lat: Double, lon: Double): WeatherData? {
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=" +
+            String.format(Locale.US, "%.4f", lat) +
+            "&longitude=" + String.format(Locale.US, "%.4f", lon) +
+            "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m" +
+            "&timezone=auto"
+        val body = httpGet(url) ?: return null
+        return try {
+            val c = JSONObject(body).getJSONObject("current")
+            WeatherData(
+                tempC = c.getDouble("temperature_2m"),
+                feelsC = c.optDouble("apparent_temperature", c.getDouble("temperature_2m")),
+                code = c.getInt("weather_code"),
+                isDay = c.optInt("is_day", 1) == 1,
+                windKmh = c.optDouble("wind_speed_10m", 0.0)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------- название места ----------
+
+    private fun fetchPlace(context: Context, lat: Double, lon: Double): PlaceInfo? =
+        nominatim(lat, lon) ?: geocoder(context, lat, lon)
+
+    private fun firstNonBlank(o: JSONObject, vararg keys: String): String {
+        for (k in keys) {
+            val v = o.optString(k, "").trim()
+            if (v.isNotEmpty()) return v
+        }
+        return ""
+    }
+
+    private fun nominatim(lat: Double, lon: Double): PlaceInfo? {
+        val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2" +
+            "&lat=" + String.format(Locale.US, "%.5f", lat) +
+            "&lon=" + String.format(Locale.US, "%.5f", lon) +
+            "&zoom=14&addressdetails=1&accept-language=ru"
+        val body = httpGet(url) ?: return null
+        return try {
+            val a = JSONObject(body).optJSONObject("address") ?: return null
+            val country = a.optString("country", "")
+            val code = a.optString("country_code", "").uppercase()
+            val city = firstNonBlank(a, "city", "town", "village", "municipality", "hamlet", "state")
+            var district = firstNonBlank(a, "city_district", "suburb", "borough", "district", "county", "state_district")
+            if (district == city) district = ""
+            if (country.isBlank() && city.isBlank()) null
+            else PlaceInfo(country, code, city, district)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun geocoder(context: Context, lat: Double, lon: Double): PlaceInfo? {
+        if (!Geocoder.isPresent()) return null
+        return try {
+            @Suppress("DEPRECATION")
+            val list = Geocoder(context, Locale("ru")).getFromLocation(lat, lon, 1)
+            val a = list?.firstOrNull() ?: return null
+            val city = a.locality ?: a.subAdminArea ?: ""
+            var district = a.subLocality ?: a.subAdminArea ?: ""
+            if (district == city) district = ""
+            PlaceInfo(a.countryName ?: "", a.countryCode ?: "", city, district)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------- сеть ----------
+
+    private fun httpGet(url: String): String? = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 10000
+        c.readTimeout = 10000
+        c.setRequestProperty("User-Agent", "InvisibleApp/1.0 (Android; personal use)")
+        c.setRequestProperty("Accept-Language", "ru")
+        try {
+            if (c.responseCode in 200..299) c.inputStream.bufferedReader().use { it.readText() } else null
+        } finally {
+            c.disconnect()
+        }
+    } catch (_: Exception) {
+        null
+    }
+}

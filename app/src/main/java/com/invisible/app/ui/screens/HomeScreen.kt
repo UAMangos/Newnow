@@ -1,0 +1,473 @@
+package com.invisible.app.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.invisible.app.audio.AudioEngine
+import com.invisible.app.ui.components.NeonBackground
+import com.invisible.app.ui.components.NeonCanvas
+import com.invisible.app.ui.components.NeonText
+import com.invisible.app.ui.theme.BodyStyle
+import com.invisible.app.ui.theme.NeonCyan
+import com.invisible.app.ui.theme.NeonGreen
+import com.invisible.app.ui.theme.neonColor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+@Composable
+fun HomeScreen(onNavigate: (String) -> Unit) {
+    var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
+    val haptic = LocalHapticFeedback.current
+    val t = rememberInfiniteTransition(label = "cycle")
+    val phase by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(10000, easing = LinearEasing), RepeatMode.Restart),
+        label = "cyclePhase"
+    )
+
+    Box(Modifier.fillMaxSize()) {
+        NeonBackground()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val shape = RoundedCornerShape(12.dp)
+                val chip = neonColor(phase + 0.3f)
+                Box(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(chip.copy(alpha = 0.15f))
+                        .border(1.4.dp, chip, shape)
+                        .clickable {
+                            soundOn = !soundOn
+                            AudioEngine.enabled = soundOn
+                            if (soundOn) AudioEngine.click()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = if (soundOn) "Звук: ВКЛ" else "Звук: ВЫКЛ",
+                        style = BodyStyle.copy(color = Color.White, fontSize = 13.sp)
+                    )
+                }
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                val gap = 16.dp
+                val byWidth: Dp = (maxWidth - gap) / 2
+                val byHeight: Dp = (maxHeight - gap * 2) / 3
+                val side: Dp = minOf(byWidth, byHeight)
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        NeonTile("Мой телефон", "память · батарея", 0, phase, 0.00f, side) { onNavigate("device") }
+                        NeonTile("Wi-Fi", "сети · радар", 1, phase, 0.20f, side) { onNavigate("wifi") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        NeonTile("Bluetooth", "устройства рядом", 2, phase, 0.40f, side) { onNavigate("bluetooth") }
+                        NeonTile("GPS", "координаты · сонар", 3, phase, 0.60f, side) { onNavigate("gps") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        NeonTile("Сотовая станция", "сигнал · дистанция", 4, phase, 0.80f, side) { onNavigate("cellular") }
+                        NeonTile("Погода", "небо · что надеть", 5, phase, 0.90f, side) { onNavigate("weather") }
+                    }
+                }
+            }
+
+            // подпись автора внизу: переливается, по нажатию «Хо-Хо» и окно письма
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                CopyrightFooter(phase) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    AudioEngine.hoHo()
+                    onNavigate("mail")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CopyrightFooter(phase: Float, onClick: () -> Unit) {
+    // цвета радуги сдвигаются со временем, получается переливание
+    val colors = List(7) { i -> Color.hsv(((phase * 720f) + i * 55f) % 360f, 0.75f, 1f) }
+    Text(
+        text = "Автор: © Andrii Sheremet",
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        style = TextStyle(
+            brush = Brush.horizontalGradient(colors),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.6.sp
+        )
+    )
+}
+
+@Composable
+private fun NeonTile(
+    title: String,
+    subtitle: String,
+    kind: Int,
+    phase: Float,
+    offset: Float,
+    side: Dp,
+    onClick: () -> Unit
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val ripple = remember { Animatable(0f) }
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "tileScale"
+    )
+    val flash by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(220),
+        label = "tileFlash"
+    )
+    val runPhase by rememberInfiniteTransition(label = "tileRun").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart),
+        label = "tileRunPhase"
+    )
+
+    val base = neonColor(phase + offset)
+    val shown = lerp(base, NeonGreen, flash)
+    val accent = neonColor(phase + offset + 0.25f)
+
+    Box(
+        modifier = Modifier
+            .size(side)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                if (!pressed) {
+                    pressed = true
+                    AudioEngine.tile(kind)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    scope.launch { ripple.animateTo(1f, tween(520)) }
+                    scope.launch {
+                        delay(420)
+                        onClick()
+                    }
+                }
+            }
+    ) {
+        NeonCanvas(Modifier.size(side), 18.dp) { glow ->
+            val inset = 10.dp.toPx()
+            val tl = Offset(inset, inset)
+            val sz = Size(size.width - inset * 2, size.height - inset * 2)
+            val cr = CornerRadius(26.dp.toPx())
+            val ctr = Offset(size.width / 2f, size.height * 0.40f)
+            val iconS = size.minDimension * 0.30f
+
+            if (glow) {
+                drawRoundRect(shown.copy(alpha = 0.60f), tl, sz, cr, style = Stroke(12.dp.toPx()))
+                drawRoundRect(shown.copy(alpha = 0.20f + 0.55f * flash), tl, sz, cr)
+                drawTileIcon(kind, shown, ctr, iconS, 10.dp.toPx())
+            } else {
+                // стеклянная заливка с переходом между двумя неоновыми цветами
+                drawRoundRect(
+                    Brush.linearGradient(
+                        listOf(
+                            shown.copy(alpha = 0.30f + 0.45f * flash),
+                            accent.copy(alpha = 0.06f + 0.25f * flash)
+                        ),
+                        start = tl,
+                        end = Offset(tl.x + sz.width, tl.y + sz.height)
+                    ),
+                    tl, sz, cr
+                )
+                // яркая рамка с переливом
+                drawRoundRect(
+                    Brush.linearGradient(
+                        listOf(shown, accent, shown),
+                        start = tl,
+                        end = Offset(tl.x + sz.width, tl.y + sz.height)
+                    ),
+                    tl, sz, cr, style = Stroke(3.dp.toPx())
+                )
+                drawTileIcon(kind, shown, ctr, iconS, 4.5.dp.toPx())
+                drawTileIcon(kind, Color.White.copy(alpha = 0.92f), ctr, iconS, 1.7.dp.toPx())
+            }
+
+            // бегущий огонёк по периметру плитки
+            val path = Path().apply {
+                addRoundRect(RoundRect(tl.x, tl.y, tl.x + sz.width, tl.y + sz.height, cr))
+            }
+            val pm = PathMeasure()
+            pm.setPath(path, false)
+            val len = pm.length
+            val seg = len * 0.20f
+            val start = runPhase * len
+            val spot = lerp(shown, Color.White, 0.75f)
+            val sw = if (glow) 10.dp.toPx() else 4.dp.toPx()
+            val piece = Path()
+            if (start + seg <= len) {
+                pm.getSegment(start, start + seg, piece, true)
+                drawPath(piece, spot, style = Stroke(sw, cap = StrokeCap.Round))
+            } else {
+                pm.getSegment(start, len, piece, true)
+                drawPath(piece, spot, style = Stroke(sw, cap = StrokeCap.Round))
+                val piece2 = Path()
+                pm.getSegment(0f, start + seg - len, piece2, true)
+                drawPath(piece2, spot, style = Stroke(sw, cap = StrokeCap.Round))
+            }
+
+            // ударная волна при нажатии
+            val rp = ripple.value
+            if (!glow && rp > 0f && rp < 1f) {
+                drawCircle(
+                    NeonGreen.copy(alpha = (1f - rp) * 0.9f),
+                    rp * size.maxDimension * 0.85f,
+                    Offset(size.width / 2f, size.height / 2f),
+                    style = Stroke(5.dp.toPx() * (1f - rp) + 1.dp.toPx())
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 24.dp, start = 14.dp, end = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = title,
+                textAlign = TextAlign.Center,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    shadow = Shadow(shown.copy(alpha = 0.95f), Offset.Zero, 16f)
+                )
+            )
+            Text(
+                text = subtitle,
+                textAlign = TextAlign.Center,
+                style = BodyStyle.copy(color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawTileIcon(kind: Int, color: Color, c: Offset, s: Float, sw: Float) {
+    val cap = StrokeCap.Round
+    when (kind) {
+        0 -> { // телефон
+            val w = s * 0.62f
+            val h = s * 1.05f
+            drawRoundRect(
+                color,
+                Offset(c.x - w / 2f, c.y - h / 2f),
+                Size(w, h),
+                CornerRadius(s * 0.14f),
+                style = Stroke(sw)
+            )
+            drawLine(
+                color,
+                Offset(c.x - w * 0.16f, c.y + h * 0.36f),
+                Offset(c.x + w * 0.16f, c.y + h * 0.36f),
+                sw,
+                cap = cap
+            )
+            drawLine(
+                color,
+                Offset(c.x - w * 0.08f, c.y - h * 0.38f),
+                Offset(c.x + w * 0.08f, c.y - h * 0.38f),
+                sw,
+                cap = cap
+            )
+        }
+        1 -> { // Wi-Fi
+            val base = Offset(c.x, c.y + s * 0.45f)
+            for (i in 1..3) {
+                val r = s * 0.34f * i
+                drawArc(
+                    color = color,
+                    startAngle = -135f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(base.x - r, base.y - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = Stroke(sw, cap = cap)
+                )
+            }
+            drawCircle(color, sw * 1.1f, base)
+        }
+        2 -> { // Bluetooth
+            val u = s * 0.5f
+            val p = Path().apply {
+                moveTo(c.x - u, c.y - u * 0.6f)
+                lineTo(c.x + u, c.y + u * 0.6f)
+                lineTo(c.x, c.y + u * 1.4f)
+                lineTo(c.x, c.y - u * 1.4f)
+                lineTo(c.x + u, c.y - u * 0.6f)
+                lineTo(c.x - u, c.y + u * 0.6f)
+            }
+            drawPath(p, color, style = Stroke(sw, cap = cap, join = StrokeJoin.Round))
+        }
+        3 -> { // GPS
+            val r = s * 0.6f
+            drawCircle(color, r, c, style = Stroke(sw))
+            drawCircle(color, r * 0.3f, c)
+            drawLine(color, Offset(c.x, c.y - r * 1.4f), Offset(c.x, c.y - r * 0.6f), sw, cap = cap)
+            drawLine(color, Offset(c.x, c.y + r * 0.6f), Offset(c.x, c.y + r * 1.4f), sw, cap = cap)
+            drawLine(color, Offset(c.x - r * 1.4f, c.y), Offset(c.x - r * 0.6f, c.y), sw, cap = cap)
+            drawLine(color, Offset(c.x + r * 0.6f, c.y), Offset(c.x + r * 1.4f, c.y), sw, cap = cap)
+        }
+        5 -> { // погода: солнце и облако
+            val sc = Offset(c.x - s * 0.22f, c.y - s * 0.26f)
+            val r = s * 0.24f
+            drawCircle(color, r, sc, style = Stroke(sw))
+            for (i in 0 until 6) {
+                val a = ((110f + i * 48f) * (PI / 180.0)).toFloat()
+                drawLine(
+                    color,
+                    Offset(sc.x + cos(a) * r * 1.45f, sc.y + sin(a) * r * 1.45f),
+                    Offset(sc.x + cos(a) * r * 1.95f, sc.y + sin(a) * r * 1.95f),
+                    sw,
+                    cap = cap
+                )
+            }
+            val cx = c.x + s * 0.10f
+            val b = c.y + s * 0.50f
+            val l = cx - s * 0.45f
+            val rr = cx + s * 0.45f
+            val cloud = Path().apply {
+                moveTo(l + s * 0.15f, b)
+                arcTo(Rect(l, b - s * 0.30f, l + s * 0.30f, b), 90f, 180f, false)
+                arcTo(Rect(cx - s * 0.25f, b - s * 0.52f, cx + s * 0.15f, b - s * 0.12f), 180f, 180f, false)
+                arcTo(Rect(rr - s * 0.30f, b - s * 0.30f, rr, b), 270f, 180f, false)
+                close()
+            }
+            drawPath(cloud, color, style = Stroke(sw, cap = cap, join = StrokeJoin.Round))
+        }
+        else -> { // вышка
+            val top = Offset(c.x, c.y - s * 0.55f)
+            val bl = Offset(c.x - s * 0.5f, c.y + s * 0.65f)
+            val br = Offset(c.x + s * 0.5f, c.y + s * 0.65f)
+            drawLine(color, top, bl, sw, cap = cap)
+            drawLine(color, top, br, sw, cap = cap)
+            drawLine(color, Offset(c.x - s * 0.25f, c.y + s * 0.1f), Offset(c.x + s * 0.25f, c.y + s * 0.1f), sw, cap = cap)
+            drawCircle(color, sw * 1.1f, top)
+            for (i in 1..2) {
+                val r = s * 0.28f * i
+                drawArc(
+                    color = color,
+                    startAngle = -50f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(top.x - r, top.y - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = Stroke(sw * 0.8f, cap = cap)
+                )
+                drawArc(
+                    color = color,
+                    startAngle = 130f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(top.x - r, top.y - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = Stroke(sw * 0.8f, cap = cap)
+                )
+            }
+        }
+    }
+}
