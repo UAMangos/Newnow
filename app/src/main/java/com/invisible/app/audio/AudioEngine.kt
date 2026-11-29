@@ -1,8 +1,11 @@
 package com.invisible.app.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -10,6 +13,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.tanh
 
 /**
  * Все звуки синтезируются программно (без аудиофайлов):
@@ -30,6 +34,14 @@ object AudioEngine {
             cache.getOrPut(name) { toPcm(gen()) }
         }
 
+    private fun cachedStereo(name: String, gen: () -> Pair<DoubleArray, DoubleArray>): ShortArray =
+        synchronized(cache) {
+            cache.getOrPut(name) {
+                val (l, r) = gen()
+                toPcmStereo(l, r)
+            }
+        }
+
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
         Thread {
@@ -39,7 +51,8 @@ object AudioEngine {
                 cached("sonar") { genSonar() }
                 cached("heart") { genHeartbeat() }
                 cached("hoho") { genHoHo() }
-                cached("icq") { genIcq() }
+                cached("bells") { genBells() }
+                cachedStereo("icq") { genIcqStereo() }
             } catch (_: Exception) {
             }
         }.start()
@@ -63,14 +76,48 @@ object AudioEngine {
         if (enabled) play(cached("heart") { genHeartbeat() })
     }
 
-    /** Голос Деда Мороза: «Хо-Хо!» и бубенцы саней. */
-    fun hoHo() {
-        if (enabled) play(cached("hoho") { genHoHo() })
+    private var tts: TextToSpeech? = null
+
+    @Volatile
+    private var ttsReady = false
+
+    /** Подключает синтезатор речи телефона (для английского «Хо-Хо»). Вызывать один раз при старте. */
+    fun init(context: Context) {
+        if (tts != null) return
+        try {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                val t = tts
+                if (status == TextToSpeech.SUCCESS && t != null) {
+                    val r = t.setLanguage(Locale.US)
+                    if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) {
+                        ttsReady = true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
-    /** Звук отправки письма в духе старых мессенджеров: «ой-ой». */
+    /** Дед Мороз по-английски: «Ho ho ho! Happy New Year!» и бубенцы. Без синтезатора играет запасной звук. */
+    fun hoHo() {
+        if (!enabled) return
+        val t = tts
+        if (ttsReady && t != null) {
+            try {
+                t.setPitch(0.6f)
+                t.setSpeechRate(0.78f)
+                t.speak("Ho ho ho! Happy New Year!", TextToSpeech.QUEUE_FLUSH, null, "santa")
+                play(cached("bells") { genBells() })
+                return
+            } catch (_: Exception) {
+            }
+        }
+        play(cached("hoho") { genHoHo() })
+    }
+
+    /** Звук отправки письма: мягкое стерео «а-ой». */
     fun icq() {
-        if (enabled) play(cached("icq") { genIcq() })
+        if (enabled) play(cachedStereo("icq") { genIcqStereo() }, true)
     }
 
     // ---------------------------------------------------------------- синтез
@@ -147,21 +194,52 @@ object AudioEngine {
         return res
     }
 
+    /** Мягкая «капля»: чистые синусы, плавная атака, тёплое затухание. */
+    private fun addSoft(
+        out: DoubleArray, startSec: Double, freq: Double, durSec: Double,
+        vol: Double, decay: Double
+    ) {
+        val start = (startSec * SR).toInt()
+        val n = (durSec * SR).toInt()
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            val env = (1.0 - exp(-t * 180.0)) * exp(-decay * t)
+            val s = sin(TWO_PI * freq * t) +
+                0.28 * sin(TWO_PI * freq * 2.0 * t) * exp(-decay * 1.5 * t) +
+                0.10 * sin(TWO_PI * freq * 0.5 * t)
+            out[idx] += vol * env * s
+        }
+    }
+
+    /** Однополюсный фильтр нижних частот: убирает резкость. */
+    private fun lowpass(x: DoubleArray, cutoffHz: Double) {
+        val a = 1.0 - exp(-TWO_PI * cutoffHz / SR)
+        var y = 0.0
+        for (i in x.indices) {
+            y += a * (x[i] - y)
+            x[i] = y
+        }
+    }
+
     private fun genClick(): DoubleArray {
-        val buf = DoubleArray((1.5 * SR).toInt())
-        addThump(buf, 0.0, 130.0, 55.0, 0.12, 0.55, 30.0)
-        addBell(buf, 0.00, 659.25, 0.9, 0.42, 2.0, 1.4, 7.5)   // E5
-        addBell(buf, 0.07, 987.77, 0.9, 0.38, 2.0, 1.4, 7.0)   // B5
-        addBell(buf, 0.14, 1318.5, 0.9, 0.34, 3.0, 1.1, 6.5)   // E6
-        return reverb(buf, 0.55, 0.9, 0.80)
+        val buf = DoubleArray((1.4 * SR).toInt())
+        addSoft(buf, 0.00, 523.25, 0.9, 0.40, 5.5)   // C5
+        addSoft(buf, 0.07, 783.99, 0.9, 0.32, 5.5)   // G5
+        addSoft(buf, 0.14, 1046.50, 0.9, 0.22, 6.0)  // C6
+        val r = reverb(buf, 0.45, 0.9, 0.78)
+        lowpass(r, 5200.0)
+        return r
     }
 
     private fun genBack(): DoubleArray {
         val buf = DoubleArray((1.2 * SR).toInt())
-        addThump(buf, 0.0, 110.0, 50.0, 0.10, 0.45, 32.0)
-        addBell(buf, 0.00, 987.77, 0.7, 0.36, 2.0, 1.2, 8.0)   // B5
-        addBell(buf, 0.08, 659.25, 0.8, 0.36, 2.0, 1.2, 7.5)   // E5
-        return reverb(buf, 0.5, 0.9, 0.78)
+        addSoft(buf, 0.00, 783.99, 0.8, 0.36, 6.0)   // G5
+        addSoft(buf, 0.08, 523.25, 0.9, 0.38, 5.5)   // C5
+        val r = reverb(buf, 0.45, 0.9, 0.78)
+        lowpass(r, 5000.0)
+        return r
     }
 
     private fun genSonar(): DoubleArray {
@@ -184,11 +262,16 @@ object AudioEngine {
         return reverb(buf, 0.65, 1.7, 0.86)
     }
 
+    /** Глубокое сердцебиение: низкий бас плюс гармоники, чтобы было слышно и на динамике телефона. */
     private fun genHeartbeat(): DoubleArray {
-        val buf = DoubleArray((0.9 * SR).toInt())
-        addThump(buf, 0.00, 125.0, 62.0, 0.20, 0.95, 20.0)   // «туп»
-        addThump(buf, 0.24, 108.0, 58.0, 0.20, 0.70, 22.0)   // «тук»
-        return reverb(buf, 0.25, 0.6, 0.70)
+        val buf = DoubleArray((1.1 * SR).toInt())
+        addThump(buf, 0.00, 70.0, 42.0, 0.30, 1.00, 13.0)    // «туп»: саб-бас
+        addThump(buf, 0.00, 125.0, 62.0, 0.22, 0.90, 18.0)
+        addThump(buf, 0.27, 62.0, 40.0, 0.30, 0.85, 14.0)    // «тук»
+        addThump(buf, 0.27, 108.0, 58.0, 0.22, 0.75, 19.0)
+        // мягкое насыщение даёт верхние гармоники: громче и плотнее
+        for (i in buf.indices) buf[i] = tanh(2.6 * buf[i])
+        return reverb(buf, 0.22, 0.6, 0.70)
     }
 
     // ------------------------------------------------------- голос и бубенцы
@@ -212,7 +295,7 @@ object AudioEngine {
         out: DoubleArray, startSec: Double, durSec: Double,
         f0a: Double, f0b: Double,
         f1: Double, f2: Double, f3: Double,
-        vol: Double, vibrato: Double, breath: Double
+        vol: Double, vibrato: Double, breath: Double, soft: Boolean = false
     ) {
         val start = (startSec * SR).toInt()
         val n = (durSec * SR).toInt()
@@ -232,6 +315,7 @@ object AudioEngine {
         val y2 = DoubleArray(3)
         var phase = 0.0
         var seed = 12345L
+        var lp = 0.0
         for (i in 0 until n) {
             val idx = start + i
             if (idx >= out.size) break
@@ -244,7 +328,8 @@ object AudioEngine {
             seed = (seed * 1103515245L + 12345L) and 0x7fffffffL
             val noise = (seed.toDouble() / 2147483647.0) * 2.0 - 1.0
             val hn = if (t < 0.07) breath * noise * (1.0 - t / 0.07) else 0.0
-            val x = saw + hn
+            lp += 0.12 * (saw - lp)
+            val x = (if (soft) lp * 3.0 else saw) + hn
             var s = 0.0
             for (k in 0 until 3) {
                 val y = a[k] * x + b1[k] * y1[k] + b2[k] * y2[k]
@@ -252,32 +337,55 @@ object AudioEngine {
                 y1[k] = y
                 s += gain[k] * y
             }
-            val env = min(1.0, t / 0.03) * min(1.0, (durSec - t) / 0.07) * (0.6 + 0.4 * exp(-6.0 * t))
+            val env = min(1.0, t / (if (soft) 0.05 else 0.03)) * min(1.0, (durSec - t) / 0.08) * (0.6 + 0.4 * exp(-6.0 * t))
             out[idx] += vol * env * s
         }
     }
 
     /** «Хо-Хо!»: два низких басовых слога и звон бубенцов. */
+    /** Запасной вариант «Хо-Хо», если на телефоне нет синтезатора речи. */
     private fun genHoHo(): DoubleArray {
-        val buf = DoubleArray((1.9 * SR).toInt())
-        addVoice(buf, 0.00, 0.46, 150.0, 118.0, 470.0, 820.0, 2500.0, 1.0, 0.025, 0.9)
-        addVoice(buf, 0.58, 0.70, 132.0, 82.0, 450.0, 780.0, 2450.0, 1.0, 0.03, 0.9)
+        val buf = DoubleArray((2.0 * SR).toInt())
+        addVoice(buf, 0.00, 0.42, 150.0, 120.0, 470.0, 820.0, 2500.0, 1.0, 0.025, 0.9, true)
+        addVoice(buf, 0.50, 0.42, 140.0, 108.0, 470.0, 820.0, 2500.0, 1.0, 0.025, 0.9, true)
+        addVoice(buf, 1.00, 0.80, 130.0, 80.0, 450.0, 780.0, 2450.0, 1.0, 0.03, 0.9, true)
         normalize(buf, 0.80)
-        val bells = doubleArrayOf(3136.0, 3951.0, 4186.0, 3520.0, 4699.0, 2794.0, 3951.0, 4186.0, 3136.0, 4699.0)
-        for (k in bells.indices) {
-            val at = 0.03 * k + (if (k >= 5) 0.45 else 0.0)
-            addBell(buf, at, bells[k], 0.45, 0.09, 1.41, 2.0, 11.0)
+        lowpass(buf, 4500.0)
+        return reverb(buf, 0.30, 0.8, 0.72)
+    }
+
+    /** Бубенцы саней. */
+    private fun genBells(): DoubleArray {
+        val buf = DoubleArray((2.0 * SR).toInt())
+        val freqs = doubleArrayOf(3136.0, 3951.0, 4186.0, 3520.0, 4699.0, 2794.0, 3951.0, 4186.0, 3136.0, 4699.0, 3520.0, 4186.0)
+        for (k in freqs.indices) {
+            addBell(buf, 0.05 * k + (if (k >= 6) 0.35 else 0.0), freqs[k], 0.5, 0.20, 1.41, 2.0, 10.0)
         }
-        return reverb(buf, 0.35, 0.8, 0.75)
+        val r = reverb(buf, 0.35, 0.8, 0.75)
+        lowpass(r, 7000.0)
+        return r
     }
 
     /** Звук отправки: быстрое «а-ой» с падающей интонацией. */
-    private fun genIcq(): DoubleArray {
-        val buf = DoubleArray((0.9 * SR).toInt())
-        addVoice(buf, 0.00, 0.17, 330.0, 400.0, 640.0, 1190.0, 2400.0, 1.0, 0.0, 0.0)
-        addVoice(buf, 0.21, 0.40, 430.0, 250.0, 450.0, 800.0, 2500.0, 1.0, 0.012, 0.0)
-        normalize(buf, 0.85)
-        return reverb(buf, 0.12, 0.5, 0.6)
+    /**
+     * Мягкое «а-ой» в стерео: первый слог слева, второй справа,
+     * у каналов разная реверберация, поэтому звук объёмный.
+     */
+    private fun genIcqStereo(): Pair<DoubleArray, DoubleArray> {
+        val n = (1.3 * SR).toInt()
+        val a = DoubleArray(n)
+        val b = DoubleArray(n)
+        addVoice(a, 0.00, 0.22, 300.0, 350.0, 600.0, 1100.0, 2400.0, 1.0, 0.0, 0.0, true)
+        addVoice(b, 0.24, 0.50, 380.0, 235.0, 450.0, 800.0, 2500.0, 1.0, 0.012, 0.0, true)
+        normalize(a, 0.80)
+        normalize(b, 0.80)
+        val l = DoubleArray(n) { a[it] * 0.90 + b[it] * 0.35 }
+        val r = DoubleArray(n) { a[it] * 0.35 + b[it] * 0.90 }
+        val lr = reverb(l, 0.40, 0.95, 0.80)
+        val rr = reverb(r, 0.40, 1.10, 0.80)
+        lowpass(lr, 4200.0)
+        lowpass(rr, 4200.0)
+        return Pair(lr, rr)
     }
 
     // ------------------------------------------------------------- вывод звука
@@ -289,7 +397,22 @@ object AudioEngine {
         return ShortArray(x.size) { (x[it] * g * 32767.0).toInt().coerceIn(-32767, 32767).toShort() }
     }
 
-    private fun play(samples: ShortArray) {
+    /** Стерео: два канала чередуются, громкость выравнивается по обоим сразу. */
+    private fun toPcmStereo(l: DoubleArray, r: DoubleArray): ShortArray {
+        var peak = 0.0
+        for (v in l) peak = max(peak, abs(v))
+        for (v in r) peak = max(peak, abs(v))
+        val g = if (peak > 0.0) 0.85 / peak else 1.0
+        val n = min(l.size, r.size)
+        val out = ShortArray(n * 2)
+        for (i in 0 until n) {
+            out[2 * i] = (l[i] * g * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            out[2 * i + 1] = (r[i] * g * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun play(samples: ShortArray, stereo: Boolean = false) {
         Thread {
             try {
                 val track = AudioTrack.Builder()
@@ -303,7 +426,7 @@ object AudioEngine {
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                             .setSampleRate(SR)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .setChannelMask(if (stereo) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
                     .setBufferSizeInBytes(samples.size * 2)
@@ -311,7 +434,8 @@ object AudioEngine {
                     .build()
                 track.write(samples, 0, samples.size)
                 track.play()
-                Thread.sleep(samples.size * 1000L / SR + 200L)
+                val frames = if (stereo) samples.size / 2 else samples.size
+                Thread.sleep(frames * 1000L / SR + 200L)
                 track.release()
             } catch (_: Exception) {
                 // звук не критичен, приложение не должно падать

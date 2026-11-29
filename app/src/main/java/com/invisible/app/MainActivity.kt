@@ -2,6 +2,9 @@ package com.invisible.app
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,9 +35,39 @@ import kotlinx.coroutines.launch
 /** Единственная Activity: заставка, окно приватности и навигация между экранами. */
 class MainActivity : ComponentActivity() {
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val releaseScreen = Runnable {
+        // минута без касаний: дальше экран гаснет как обычно, по настройкам телефона
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** Держит экран включённым и заново отсчитывает минуту бездействия. */
+    private fun keepAwake() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        handler.removeCallbacks(releaseScreen)
+        handler.postDelayed(releaseScreen, 60_000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        keepAwake()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        keepAwake()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(releaseScreen)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AudioEngine.init(this)
         AudioEngine.warmUp()
 
         setContent {

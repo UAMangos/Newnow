@@ -100,7 +100,7 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NeonText("INVISIBLE", neonColor(phase), 28.sp, 5.sp)
+                GlowTitle(phase)
                 val shape = RoundedCornerShape(12.dp)
                 val chip = neonColor(phase + 0.3f)
                 Box(
@@ -157,7 +157,7 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.CenterEnd
             ) {
                 CopyrightFooter(phase) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -169,12 +169,31 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
     }
 }
 
+/**
+ * Заголовок: яркий и ровный. Цвета плавно переливаются, но всегда светлые,
+ * поэтому надпись не пропадает на тёмном фоне, а свечение постоянное.
+ */
+@Composable
+private fun GlowTitle(phase: Float) {
+    val colors = List(5) { i -> Color.hsv(((phase * 360f) + i * 50f) % 360f, 0.55f, 1f) }
+    Text(
+        text = "INVISIBLE",
+        style = TextStyle(
+            brush = Brush.horizontalGradient(colors),
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 5.sp,
+            shadow = Shadow(Color(0xFF00F3FF).copy(alpha = 0.55f), Offset.Zero, 24f)
+        )
+    )
+}
+
 @Composable
 private fun CopyrightFooter(phase: Float, onClick: () -> Unit) {
     // цвета радуги сдвигаются со временем, получается переливание
     val colors = List(7) { i -> Color.hsv(((phase * 720f) + i * 55f) % 360f, 0.75f, 1f) }
     Text(
-        text = "© Andrii Sheremet",
+        text = "Автор: © Andrii Sheremet",
         modifier = Modifier
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

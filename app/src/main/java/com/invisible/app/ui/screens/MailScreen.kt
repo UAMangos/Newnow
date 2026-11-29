@@ -129,7 +129,7 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
         if (phase == MailPhase.Sending) {
             AudioEngine.icq()
             grab.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
-            fly.animateTo(1f, tween(2300, easing = FastOutLinearInEasing))
+            fly.animateTo(1f, tween(2700, easing = FastOutLinearInEasing))
             openMail(context, text)
             onSent()
         }
@@ -166,7 +166,7 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
                 NeonText(text = "Письмо", color = NeonCyan, fontSize = 24.sp)
             }
             // место, где сидит голубь
-            Spacer(Modifier.height(78.dp))
+            Spacer(Modifier.height(104.dp))
 
             NeonCard(
                 color = NeonCyan,
@@ -220,8 +220,8 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
             val ph = (t % 8f) / 8f
             val irid = neonColor(ph)
             val irid2 = neonColor(ph + 0.35f)
-            val u0 = 22.dp.toPx()
-            val perch = Offset(cardPos.x + cardSize.width - 84.dp.toPx(), cardPos.y + 3.dp.toPx())
+            val u0 = 32.dp.toPx()
+            val perch = Offset(cardPos.x + cardSize.width - 112.dp.toPx(), cardPos.y + 3.dp.toPx())
             val sitting = Offset(perch.x, perch.y - 1.15f * u0)
 
             val g = grab.value
@@ -257,7 +257,7 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
 
             // письмо летит от карточки к клюву
             if (g > 0f && g < 1f) {
-                val beak = Offset(sitting.x - 1.9f * u0, sitting.y + (-0.7f + bob) * u0)
+                val beak = Offset(sitting.x - 1.98f * u0, sitting.y + (-0.81f + bob) * u0)
                 val cardCenter = Offset(cardPos.x + cardSize.width / 2f, cardPos.y + cardSize.height / 2f)
                 val pos = Offset(
                     cardCenter.x + (beak.x - cardCenter.x) * g,
@@ -272,10 +272,10 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
                     0f, false, 0f, irid, irid2, g >= 1f
                 )
             } else {
-                // полёт по дуге: вверх и влево за край экрана
+                // красивый уход влево: чуть вверх, потом плавное планирование за край экрана
                 val p0 = sitting
-                val p1 = Offset(sitting.x - size.width * 0.10f, sitting.y - size.height * 0.45f)
-                val p2 = Offset(-size.width * 0.35f, size.height * 0.04f)
+                val p1 = Offset(sitting.x - size.width * 0.30f, sitting.y - size.height * 0.16f)
+                val p2 = Offset(-size.width * 0.45f, sitting.y - size.height * 0.07f)
                 val m = 1f - f
                 val pos = Offset(
                     m * m * p0.x + 2f * m * f * p1.x + f * f * p2.x,
@@ -285,10 +285,11 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
                 val dy = 2f * m * (p1.y - p0.y) + 2f * f * (p2.y - p1.y)
                 var rot = Math.toDegrees((atan2(dy, dx) - PI).toDouble()).toFloat()
                 if (rot < -180f) rot += 360f
-                val flap = 0.5f + 0.5f * sin(t * 24f)
+                // взмахи: сильные в начале, потом реже, как при наборе высоты и планировании
+                val beat = 0.5f + 0.5f * sin(t * (17f - 6f * f))
                 drawPigeon(
-                    pos, u0 * (1f - 0.35f * f), -1f, 0f, 0f, 0f, 0f,
-                    -10f + 75f * flap, true, rot, irid, irid2, true
+                    pos, u0 * (1f - 0.25f * f), -1f, 0f, 0f, 0f, 0f,
+                    -15f + 115f * beat, true, rot, irid, irid2, true
                 )
             }
         }
@@ -296,6 +297,11 @@ fun MailScreen(onBack: () -> Unit, onSent: () -> Unit) {
 }
 
 // ---------------------------------------------------------------- рисование
+
+private fun Path.mt(u: Float, x: Float, y: Float) = moveTo(x * u, y * u)
+private fun Path.lt(u: Float, x: Float, y: Float) = lineTo(x * u, y * u)
+private fun Path.cb(u: Float, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
+    cubicTo(x1 * u, y1 * u, x2 * u, y2 * u, x3 * u, y3 * u)
 
 /** Конверт: бумага, клапан и красная печать. */
 private fun DrawScope.drawEnvelope(center: Offset, w: Float, deg: Float) {
@@ -312,36 +318,38 @@ private fun DrawScope.drawEnvelope(center: Offset, w: Float, deg: Float) {
     }
 }
 
-/** Крыло в полёте: поднятое над телом, качается вокруг плеча. */
-private fun DrawScope.drawFlyWing(shoulder: Offset, u: Float, deg: Float, color: Color, edge: Color) {
+/**
+ * Крыло в полёте из отдельных маховых перьев, веером от плеча.
+ * deg: взмах, от поднятого вверх (около -15) до опущенного (около 100).
+ */
+private fun DrawScope.drawFlyWing(shoulder: Offset, u: Float, deg: Float, far: Boolean) {
+    val inner = if (far) Color(0xFF5E6B80) else Color(0xFF8E9CB3)
+    val outer = if (far) Color(0xFF38414F) else Color(0xFF4A566B)
+    val tip = if (far) Color(0xFF232A35) else Color(0xFF2D3544)
     rotate(deg, shoulder) {
-        val sx = shoulder.x
-        val sy = shoulder.y
-        val w = Path().apply {
-            moveTo(sx - 0.4f * u, sy)
-            cubicTo(sx - 0.3f * u, sy - 1.7f * u, sx + 1.2f * u, sy - 2.4f * u, sx + 2.2f * u, sy - 2.1f * u)
-            cubicTo(sx + 1.5f * u, sy - 1.2f * u, sx + 1.2f * u, sy - 0.6f * u, sx + 0.7f * u, sy + 0.1f * u)
-            close()
+        val count = 9
+        // от крайних длинных перьев к коротким, чтобы ближние ложились сверху
+        for (k in 0 until count) {
+            val i = count - 1 - k
+            val a = Math.toRadians((-118.0 + i * 11.0)).toFloat()
+            val len = u * (1.55f + 0.19f * i)
+            val root = Offset(shoulder.x + kotlin.math.cos(a) * 0.25f * u, shoulder.y + kotlin.math.sin(a) * 0.25f * u)
+            val end = Offset(shoulder.x + kotlin.math.cos(a) * len, shoulder.y + kotlin.math.sin(a) * len)
+            val col = androidx.compose.ui.graphics.lerp(inner, outer, i / (count - 1).toFloat())
+            drawLine(col, root, end, 0.46f * u, cap = StrokeCap.Round)
+            val mid = Offset(root.x + (end.x - root.x) * 0.80f, root.y + (end.y - root.y) * 0.80f)
+            drawLine(tip, mid, end, 0.46f * u, cap = StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.10f), root, mid, 0.08f * u, cap = StrokeCap.Round)
         }
-        drawPath(w, color)
-        drawPath(w, edge, style = Stroke(0.07f * u, cap = StrokeCap.Round))
-        for (i in 0..2) {
-            val k = 0.5f + 0.5f * i
-            drawLine(
-                edge.copy(alpha = 0.7f),
-                Offset(sx + (0.2f + 0.3f * i) * u, sy - 0.5f * u),
-                Offset(sx + (0.9f + 0.45f * i) * u, sy - (1.5f + 0.2f * k) * u),
-                0.05f * u,
-                cap = StrokeCap.Round
-            )
-        }
+        // кроющие перья у плеча
+        drawOval(inner, Offset(shoulder.x - 0.55f * u, shoulder.y - 1.05f * u), Size(1.5f * u, 1.25f * u))
     }
 }
 
 /**
- * Голубь, смотрит влево. u — условная единица размера (около четверти высоты).
- * lookX/lookY — куда смотрит зрачок, tilt — наклон головы, bob — кивок,
- * flapDeg — взмах крыла, letter — держит ли письмо в клюве.
+ * Голубь, смотрит влево. u — условная единица размера.
+ * lookX/lookY: куда смотрит зрачок, tilt: наклон головы, bob: кивок,
+ * flapDeg: взмах крыла, letter: держит ли письмо в клюве.
  */
 private fun DrawScope.drawPigeon(
     c: Offset, u: Float, lookX: Float, lookY: Float, tilt: Float, bob: Float,
@@ -350,113 +358,154 @@ private fun DrawScope.drawPigeon(
 ) {
     fun p(x: Float, y: Float) = Offset(x * u, y * u)
 
-    val bodyC = Color(0xFF8795AB)
-    val belly = Color(0xFFB9C4D4)
-    val wingC = Color(0xFF66748B)
-    val wingEdge = Color(0xFF3B4558)
-    val tailC = Color(0xFF4A5569)
-    val headC = Color(0xFF7F8CA2)
+    val tailC = Color(0xFF58647A)
+    val tailBand = Color(0xFF2B3342)
+    val legC = Color(0xFFD9606C)
 
     translate(c.x, c.y) {
         rotate(rotDeg, Offset.Zero) {
             // дальнее крыло
-            if (flying) {
-                drawFlyWing(p(-0.1f, -0.3f), u, flapDeg * 0.8f + 18f, wingEdge.copy(alpha = 0.85f), wingEdge)
-            }
+            if (flying) drawFlyWing(p(-0.1f, -0.35f), u, flapDeg * 0.85f + 12f, true)
 
-            // хвост
-            val tail = Path().apply {
-                moveTo(p(0.8f, -0.1f).x, p(0.8f, -0.1f).y)
-                lineTo(p(2.2f, 0.35f).x, p(2.2f, 0.35f).y)
-                lineTo(p(2.1f, 0.80f).x, p(2.1f, 0.80f).y)
-                lineTo(p(0.7f, 0.50f).x, p(0.7f, 0.50f).y)
-                close()
+            // хвост: веер перьев с тёмной полосой на конце
+            val tailBase = p(1.0f, 0.05f)
+            val tips = arrayOf(p(2.45f, 0.10f), p(2.50f, 0.32f), p(2.45f, 0.54f), p(2.32f, 0.74f), p(2.12f, 0.90f))
+            for (tp in tips) {
+                drawLine(tailC, tailBase, tp, 0.34f * u, cap = StrokeCap.Round)
+                val from = Offset(tailBase.x + (tp.x - tailBase.x) * 0.76f, tailBase.y + (tp.y - tailBase.y) * 0.76f)
+                drawLine(tailBand, from, tp, 0.34f * u, cap = StrokeCap.Round)
             }
-            drawPath(tail, tailC)
-            drawLine(wingEdge, p(1.85f, 0.25f), p(1.95f, 0.72f), 0.12f * u, cap = StrokeCap.Round)
 
             // лапки
-            val legC = Color(0xFFE0707A)
             if (!flying) {
-                for (dx in floatArrayOf(-0.25f, 0.2f)) {
-                    drawLine(legC, p(dx, 0.5f), p(dx - 0.03f, 1.15f), 0.09f * u, cap = StrokeCap.Round)
-                    drawLine(legC, p(dx - 0.03f, 1.15f), p(dx - 0.33f, 1.18f), 0.07f * u, cap = StrokeCap.Round)
-                    drawLine(legC, p(dx - 0.03f, 1.15f), p(dx + 0.12f, 1.18f), 0.07f * u, cap = StrokeCap.Round)
+                for (dx in floatArrayOf(-0.30f, 0.15f)) {
+                    drawLine(legC, p(dx, 0.55f), p(dx - 0.03f, 1.15f), 0.10f * u, cap = StrokeCap.Round)
+                    drawLine(legC, p(dx - 0.03f, 1.15f), p(dx - 0.36f, 1.19f), 0.08f * u, cap = StrokeCap.Round)
+                    drawLine(legC, p(dx - 0.03f, 1.15f), p(dx - 0.22f, 1.22f), 0.08f * u, cap = StrokeCap.Round)
+                    drawLine(legC, p(dx - 0.03f, 1.15f), p(dx + 0.14f, 1.19f), 0.08f * u, cap = StrokeCap.Round)
                 }
             } else {
-                drawLine(legC, p(0.0f, 0.5f), p(0.55f, 0.78f), 0.08f * u, cap = StrokeCap.Round)
-                drawLine(legC, p(0.2f, 0.5f), p(0.72f, 0.74f), 0.08f * u, cap = StrokeCap.Round)
+                drawLine(legC, p(0.1f, 0.55f), p(0.75f, 0.80f), 0.09f * u, cap = StrokeCap.Round)
+                drawLine(legC, p(0.3f, 0.55f), p(0.90f, 0.74f), 0.09f * u, cap = StrokeCap.Round)
             }
 
-            // тело и светлая грудка
-            drawOval(bodyC, p(-1.0f, -0.65f), Size(2.4f * u, 1.3f * u))
-            drawOval(belly.copy(alpha = 0.75f), p(-1.05f, -0.45f), Size(1.3f * u, 1.0f * u))
+            // тело: пухлая грудка, спинка уходит в хвост
+            val body = Path().apply {
+                mt(u, -0.55f, -0.72f)
+                cb(u, 0.20f, -0.90f, 1.05f, -0.60f, 1.50f, -0.05f)
+                cb(u, 1.35f, 0.38f, 0.95f, 0.66f, 0.20f, 0.76f)
+                cb(u, -0.50f, 0.88f, -1.12f, 0.58f, -1.22f, 0.00f)
+                cb(u, -1.30f, -0.42f, -1.00f, -0.64f, -0.55f, -0.72f)
+                close()
+            }
+            drawPath(
+                body,
+                Brush.verticalGradient(
+                    listOf(Color(0xFF76849D), Color(0xFF9AA7BB), Color(0xFFC3CCDA)),
+                    startY = -0.9f * u,
+                    endY = 0.9f * u
+                )
+            )
+            // переливающаяся грудка
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(irid.copy(alpha = 0.80f), irid2.copy(alpha = 0.35f), Color.Transparent),
+                    center = p(-0.85f, -0.15f),
+                    radius = 0.75f * u
+                ),
+                0.75f * u,
+                p(-0.85f, -0.15f)
+            )
 
-            // ближнее крыло
+            // крыло
             if (flying) {
-                drawFlyWing(p(-0.2f, -0.3f), u, flapDeg, wingC, wingEdge)
+                drawFlyWing(p(-0.2f, -0.35f), u, flapDeg, false)
             } else {
+                // длинные маховые перья ложатся поверх хвоста
+                val prim = arrayOf(p(2.0f, 0.02f), p(1.95f, 0.20f), p(1.85f, 0.38f), p(1.65f, 0.52f))
+                val pBase = p(0.5f, -0.15f)
+                for (tp in prim) {
+                    drawLine(Color(0xFF53607A), pBase, tp, 0.30f * u, cap = StrokeCap.Round)
+                    val from = Offset(pBase.x + (tp.x - pBase.x) * 0.82f, pBase.y + (tp.y - pBase.y) * 0.82f)
+                    drawLine(Color(0xFF2D3544), from, tp, 0.30f * u, cap = StrokeCap.Round)
+                }
                 val wing = Path().apply {
-                    moveTo(p(-0.5f, -0.25f).x, p(-0.5f, -0.25f).y)
-                    cubicTo(
-                        p(0.1f, -0.7f).x, p(0.1f, -0.7f).y,
-                        p(1.2f, -0.2f).x, p(1.2f, -0.2f).y,
-                        p(1.5f, 0.35f).x, p(1.5f, 0.35f).y
-                    )
-                    cubicTo(
-                        p(1.0f, 0.5f).x, p(1.0f, 0.5f).y,
-                        p(0.2f, 0.45f).x, p(0.2f, 0.45f).y,
-                        p(-0.5f, -0.25f).x, p(-0.5f, -0.25f).y
-                    )
+                    mt(u, -0.55f, -0.30f)
+                    cb(u, 0.00f, -0.78f, 1.00f, -0.45f, 1.40f, 0.10f)
+                    cb(u, 1.00f, 0.40f, 0.10f, 0.40f, -0.55f, -0.30f)
                     close()
                 }
-                drawPath(wing, wingC)
-                drawPath(wing, wingEdge, style = Stroke(0.06f * u, cap = StrokeCap.Round))
-                drawLine(wingEdge, p(0.1f, -0.30f), p(0.45f, 0.10f), 0.07f * u, cap = StrokeCap.Round)
-                drawLine(wingEdge, p(0.5f, -0.35f), p(0.85f, 0.10f), 0.07f * u, cap = StrokeCap.Round)
+                drawPath(
+                    wing,
+                    Brush.linearGradient(
+                        listOf(Color(0xFF9AA8BF), Color(0xFF6D7B93)),
+                        start = p(-0.5f, -0.6f),
+                        end = p(1.3f, 0.4f)
+                    )
+                )
+                // два тёмных пера-полоски, как у сизого голубя
+                val bar1 = Path().apply { mt(u, 0.05f, -0.50f); cb(u, 0.15f, -0.20f, 0.30f, 0.05f, 0.45f, 0.25f) }
+                val bar2 = Path().apply { mt(u, 0.45f, -0.55f); cb(u, 0.60f, -0.25f, 0.78f, 0.00f, 0.95f, 0.20f) }
+                drawPath(bar1, Color(0xFF2D3544), style = Stroke(0.10f * u, cap = StrokeCap.Round))
+                drawPath(bar2, Color(0xFF2D3544), style = Stroke(0.10f * u, cap = StrokeCap.Round))
+                drawPath(wing, Color(0xFF3B4558), style = Stroke(0.05f * u, cap = StrokeCap.Round))
             }
 
             // шея и голова: наклоняются вокруг основания шеи
-            rotate(tilt, p(-0.45f, -0.25f)) {
-                val hx = -1.15f
-                val hy = -0.85f + bob
+            rotate(tilt, p(-0.55f, -0.40f)) {
+                val hx = -1.20f
+                val hy = -0.95f + bob
                 val neckBrush = Brush.linearGradient(
                     listOf(irid, irid2),
-                    start = p(-1.5f, -1.3f),
-                    end = p(-0.3f, 0.1f)
+                    start = p(-1.6f, -1.4f),
+                    end = p(-0.3f, 0.0f)
                 )
-                drawLine(neckBrush, p(-0.5f, -0.3f), p(hx, hy + 0.1f), 0.95f * u, cap = StrokeCap.Round)
-                drawCircle(headC, 0.43f * u, p(hx, hy))
-
-                // клюв
+                drawLine(neckBrush, p(-0.55f, -0.40f), p(hx, hy + 0.12f), 0.92f * u, cap = StrokeCap.Round)
+                // блик на шее
+                drawLine(
+                    Color.White.copy(alpha = 0.22f),
+                    p(-0.68f, -0.52f), p(hx + 0.05f, hy + 0.02f), 0.22f * u, cap = StrokeCap.Round
+                )
+                // голова
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Color(0xFFA3AFC2), Color(0xFF76849D)),
+                        center = p(hx + 0.10f, hy - 0.15f),
+                        radius = 0.45f * u
+                    ),
+                    0.37f * u,
+                    p(hx, hy)
+                )
+                // клюв и белая восковица
                 val beak = Path().apply {
-                    moveTo(p(hx - 0.38f, hy - 0.08f).x, p(hx - 0.38f, hy - 0.08f).y)
-                    lineTo(p(hx - 0.82f, hy + 0.04f).x, p(hx - 0.82f, hy + 0.04f).y)
-                    lineTo(p(hx - 0.38f, hy + 0.16f).x, p(hx - 0.38f, hy + 0.16f).y)
+                    mt(u, hx - 0.30f, hy - 0.10f)
+                    lt(u, hx - 0.80f, hy + 0.05f)
+                    lt(u, hx - 0.30f, hy + 0.13f)
                     close()
                 }
-                drawPath(beak, Color(0xFFE8D9C6))
-                drawCircle(Color.White, 0.07f * u, p(hx - 0.44f, hy - 0.05f))
+                drawPath(beak, Color(0xFF59606E))
+                drawCircle(Color(0xFFF1EEE8), 0.10f * u, p(hx - 0.34f, hy - 0.05f))
 
-                // глаз: оранжевое кольцо, зрачок смотрит на текст, веко при моргании
+                // глаз: оранжевая радужка, зрачок смотрит на текст, веко при моргании
                 val open = 1f - 0.92f * blink
-                val ec = p(hx - 0.10f, hy - 0.08f)
-                val rr = 0.15f * u
+                val ec = p(hx - 0.04f, hy - 0.07f)
+                val rr = 0.13f * u
+                drawOval(Color(0xFFE05A4F).copy(alpha = 0.7f), Offset(ec.x - rr * 1.25f, ec.y - rr * 1.25f * open), Size(rr * 2.5f, rr * 2.5f * open))
                 drawOval(Color(0xFFFF8A00), Offset(ec.x - rr, ec.y - rr * open), Size(rr * 2f, rr * 2f * open))
-                val pr = 0.085f * u
+                val pr = 0.075f * u
                 val po = Offset(lookX * 0.03f * u, lookY * 0.03f * u)
                 drawOval(
-                    Color(0xFF111111),
+                    Color(0xFF0E0E10),
                     Offset(ec.x - pr + po.x, ec.y - pr * open + po.y),
                     Size(pr * 2f, pr * 2f * open)
                 )
                 if (open > 0.6f) {
-                    drawCircle(Color.White, 0.025f * u, Offset(ec.x + po.x - 0.03f * u, ec.y + po.y - 0.03f * u))
+                    drawCircle(Color.White, 0.022f * u, Offset(ec.x + po.x - 0.03f * u, ec.y + po.y - 0.03f * u))
                 }
 
                 // письмо в клюве
                 if (letter) {
-                    drawEnvelope(p(hx - 0.78f, hy + 0.14f), u * 1.05f, -10f)
+                    drawEnvelope(p(hx - 0.80f, hy + 0.15f), u * 1.1f, -10f)
                 }
             }
         }
