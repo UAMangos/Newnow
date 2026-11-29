@@ -14,17 +14,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.invisible.app.ui.theme.BgVoid
 import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.NeonCyan
 
 /** Окно приватности на первом запуске. */
 @Composable
 fun PrivacyDialog(onAccept: () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+    NeonBackground()
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgVoid)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(24.dp),
@@ -45,4 +45,5 @@ fun PrivacyDialog(onAccept: () -> Unit) {
             NeonButton("Понятно", NeonCyan, onAccept)
         }
     }
+}
 }

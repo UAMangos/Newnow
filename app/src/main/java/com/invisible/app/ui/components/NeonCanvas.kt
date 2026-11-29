@@ -1,5 +1,6 @@
 package com.invisible.app.ui.components
 
+import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -7,12 +8,15 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -21,12 +25,45 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.invisible.app.ui.theme.NeonGreen
+import com.invisible.app.ui.theme.neonColor
 import kotlin.math.cos
 import kotlin.math.sin
+
+/**
+ * Холст с настоящим неоновым свечением: рисунок рисуется дважды —
+ * размытым слоем (glow = true) и чётким поверх него (glow = false).
+ */
+@Composable
+fun NeonCanvas(
+    modifier: Modifier = Modifier,
+    blur: Dp = 14.dp,
+    draw: DrawScope.(Boolean) -> Unit
+) {
+    Box(modifier) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            Canvas(Modifier.matchParentSize().blur(blur, BlurredEdgeTreatment.Unbounded)) {
+                draw(this, true)
+            }
+        }
+        Canvas(Modifier.matchParentSize()) {
+            draw(this, false)
+        }
+    }
+}
+
+private fun lighter(c: Color): Color =
+    Color(
+        red = c.red + (1f - c.red) * 0.65f,
+        green = c.green + (1f - c.green) * 0.65f,
+        blue = c.blue + (1f - c.blue) * 0.65f,
+        alpha = 1f
+    )
 
 /** Радар как на корабле: вращающийся луч и точки-сети. blips: угол в градусах и расстояние 0..1. */
 @Composable
@@ -40,30 +77,56 @@ fun RadarView(
     val angle by t.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
         label = "radarAngle"
     )
-    Canvas(modifier.aspectRatio(1f)) {
+    val pulse by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+        label = "radarPulse"
+    )
+    NeonCanvas(modifier.aspectRatio(1f), 12.dp) { glow ->
         val c = center
         val r = size.minDimension / 2f * 0.95f
-        for (i in 1..4) {
-            drawCircle(color.copy(alpha = 0.28f), r * i / 4f, c, style = Stroke(1.5.dp.toPx()))
+        if (!glow) {
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.03f)),
+                    center = c,
+                    radius = r
+                ),
+                r,
+                c
+            )
         }
-        drawLine(color.copy(alpha = 0.22f), Offset(c.x - r, c.y), Offset(c.x + r, c.y), 1.dp.toPx())
-        drawLine(color.copy(alpha = 0.22f), Offset(c.x, c.y - r), Offset(c.x, c.y + r), 1.dp.toPx())
+        val ringW = if (glow) 5.dp.toPx() else 1.6.dp.toPx()
+        for (i in 1..4) {
+            drawCircle(color.copy(alpha = if (glow) 0.55f else 0.6f), r * i / 4f, c, style = Stroke(ringW))
+        }
+        if (!glow) {
+            drawLine(color.copy(alpha = 0.3f), Offset(c.x - r, c.y), Offset(c.x + r, c.y), 1.dp.toPx())
+            drawLine(color.copy(alpha = 0.3f), Offset(c.x, c.y - r), Offset(c.x, c.y + r), 1.dp.toPx())
+        }
         if (active) {
             rotate(degrees = angle, pivot = c) {
                 drawCircle(
                     brush = Brush.sweepGradient(
                         0f to Color.Transparent,
-                        0.7f to Color.Transparent,
-                        1f to color.copy(alpha = 0.6f),
+                        0.65f to Color.Transparent,
+                        1f to color.copy(alpha = if (glow) 0.9f else 0.65f),
                         center = c
                     ),
                     radius = r,
                     center = c
                 )
-                drawLine(color, c, Offset(c.x + r, c.y), 2.dp.toPx())
+                drawLine(
+                    if (glow) color else lighter(color),
+                    c,
+                    Offset(c.x + r, c.y),
+                    if (glow) 7.dp.toPx() else 2.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
             }
         }
         blips.forEach { (deg, frac) ->
@@ -72,10 +135,12 @@ fun RadarView(
                 c.x + (r * frac * cos(rad)).toFloat(),
                 c.y + (r * frac * sin(rad)).toFloat()
             )
-            drawCircle(color.copy(alpha = 0.25f), 10.dp.toPx(), p)
+            val pr = (5f + 5f * pulse).dp.toPx()
+            drawCircle(NeonGreen.copy(alpha = if (glow) 0.8f else 0.25f * (1f - pulse)), pr * 1.8f, p)
+            if (!glow) drawCircle(Color.White, 2.5.dp.toPx(), p)
             drawCircle(NeonGreen, 4.dp.toPx(), p)
         }
-        drawCircle(color, 3.dp.toPx(), c)
+        drawCircle(lighter(color), 3.5.dp.toPx(), c)
     }
 }
 
@@ -86,26 +151,33 @@ fun WavesView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
     val p by t.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
         label = "wavesPhase"
     )
-    Canvas(modifier.aspectRatio(1f)) {
+    NeonCanvas(modifier.aspectRatio(1f), 14.dp) { glow ->
         val c = center
         val maxR = size.minDimension / 2f
         if (active) {
             for (k in 0 until 4) {
                 val ph = (p + k / 4f) % 1f
+                val col = neonColor(0.55f + 0.2f * ph)
+                val a = (1f - ph)
                 drawCircle(
-                    color = color.copy(alpha = (1f - ph) * 0.85f),
+                    color = col.copy(alpha = a * if (glow) 0.95f else 0.9f),
                     radius = maxR * ph,
                     center = c,
-                    style = Stroke((1.5f + 3f * (1f - ph)).dp.toPx())
+                    style = Stroke(((if (glow) 8f else 2f) + 3f * a).dp.toPx())
                 )
             }
         } else {
-            drawCircle(color.copy(alpha = 0.3f), maxR * 0.5f, c, style = Stroke(2.dp.toPx()))
+            drawCircle(
+                color.copy(alpha = 0.5f),
+                maxR * 0.5f,
+                c,
+                style = Stroke(if (glow) 6.dp.toPx() else 2.dp.toPx())
+            )
         }
-        val s = maxR * 0.16f
+        val s = maxR * 0.17f
         val path = Path().apply {
             moveTo(c.x - s, c.y - s * 0.6f)
             lineTo(c.x + s, c.y + s * 0.6f)
@@ -114,11 +186,15 @@ fun WavesView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
             lineTo(c.x + s, c.y - s * 0.6f)
             lineTo(c.x - s, c.y + s * 0.6f)
         }
-        drawCircle(color.copy(alpha = 0.18f), s * 1.9f, c)
+        drawCircle(color.copy(alpha = if (glow) 0.6f else 0.2f), s * 1.9f, c)
         drawPath(
             path,
-            color,
-            style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            if (glow) color else Color.White,
+            style = Stroke(
+                if (glow) 9.dp.toPx() else 3.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
         )
     }
 }
@@ -133,34 +209,63 @@ fun SonarView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
         animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
         label = "sonarPhase"
     )
-    Canvas(modifier.aspectRatio(1f)) {
+    val sweep by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart),
+        label = "sonarSweep"
+    )
+    NeonCanvas(modifier.aspectRatio(1f), 12.dp) { glow ->
         val c = center
         val r = size.minDimension / 2f * 0.95f
-        for (i in 1..4) {
-            drawCircle(color.copy(alpha = 0.22f), r * i / 4f, c, style = Stroke(1.dp.toPx()))
-        }
-        for (k in 0 until 8) {
-            val a = Math.toRadians(k * 45.0)
-            drawLine(
-                color.copy(alpha = 0.18f),
-                c,
-                Offset(c.x + (r * cos(a)).toFloat(), c.y + (r * sin(a)).toFloat()),
-                1.dp.toPx()
-            )
-        }
-        if (active) {
-            for (k in 0 until 3) {
-                val ph = (p + k / 3f) % 1f
-                drawCircle(
-                    color = color.copy(alpha = (1f - ph) * 0.9f),
-                    radius = r * ph,
+        if (!glow) {
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.20f), Color(0x00000000)),
                     center = c,
-                    style = Stroke(3.dp.toPx())
+                    radius = r
+                ),
+                r,
+                c
+            )
+            for (i in 1..4) {
+                drawCircle(color.copy(alpha = 0.28f), r * i / 4f, c, style = Stroke(1.dp.toPx()))
+            }
+            for (k in 0 until 8) {
+                val a = Math.toRadians(k * 45.0)
+                drawLine(
+                    color.copy(alpha = 0.2f),
+                    c,
+                    Offset(c.x + (r * cos(a)).toFloat(), c.y + (r * sin(a)).toFloat()),
+                    1.dp.toPx()
                 )
             }
         }
-        drawCircle(color.copy(alpha = 0.3f), 12.dp.toPx(), c)
-        drawCircle(color, 5.dp.toPx(), c)
+        if (active) {
+            rotate(degrees = sweep, pivot = c) {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        0f to Color.Transparent,
+                        0.8f to Color.Transparent,
+                        1f to color.copy(alpha = if (glow) 0.8f else 0.4f),
+                        center = c
+                    ),
+                    radius = r,
+                    center = c
+                )
+            }
+            for (k in 0 until 3) {
+                val ph = (p + k / 3f) % 1f
+                drawCircle(
+                    color = color.copy(alpha = (1f - ph) * 0.95f),
+                    radius = r * ph,
+                    center = c,
+                    style = Stroke(if (glow) 9.dp.toPx() else 2.6.dp.toPx())
+                )
+            }
+        }
+        drawCircle(color.copy(alpha = if (glow) 0.9f else 0.3f), 14.dp.toPx(), c)
+        drawCircle(Color.White, 4.dp.toPx(), c)
     }
 }
 
@@ -175,61 +280,62 @@ fun TowerView(level: Int, color: Color, modifier: Modifier = Modifier) {
         label = "towerPhase"
     )
     val lv = level.coerceIn(0, 4)
-    Canvas(modifier.fillMaxWidth().height(180.dp)) {
+    NeonCanvas(modifier.fillMaxWidth().height(190.dp), 12.dp) { glow ->
         val w = size.width
         val h = size.height
         val tx = w * 0.16f
         val baseY = h * 0.92f
         val topY = h * 0.2f
-        val half = 24.dp.toPx()
-        val sw = 3.dp.toPx()
+        val half = 26.dp.toPx()
+        val sw = if (glow) 8.dp.toPx() else 3.dp.toPx()
+        val line = if (glow) color else lighter(color)
         // опоры вышки
-        drawLine(color, Offset(tx - half, baseY), Offset(tx, topY), sw, cap = StrokeCap.Round)
-        drawLine(color, Offset(tx + half, baseY), Offset(tx, topY), sw, cap = StrokeCap.Round)
+        drawLine(line, Offset(tx - half, baseY), Offset(tx, topY), sw, cap = StrokeCap.Round)
+        drawLine(line, Offset(tx + half, baseY), Offset(tx, topY), sw, cap = StrokeCap.Round)
         for (i in 1..3) {
             val f = i / 4f
             val yy = baseY - (baseY - topY) * f
             val hw = half * (1f - f)
-            drawLine(color, Offset(tx - hw, yy), Offset(tx + hw, yy), 2.dp.toPx())
+            drawLine(line, Offset(tx - hw, yy), Offset(tx + hw, yy), sw * 0.6f)
         }
-        drawCircle(color.copy(alpha = 0.3f), 11.dp.toPx(), Offset(tx, topY))
-        drawCircle(color, 5.dp.toPx(), Offset(tx, topY))
+        drawCircle(color.copy(alpha = if (glow) 0.9f else 0.3f), 13.dp.toPx(), Offset(tx, topY))
+        drawCircle(Color.White, 5.dp.toPx(), Offset(tx, topY))
         // волны к телефону
         val phoneX = w * 0.84f
         val maxR = phoneX - tx - 10.dp.toPx()
         for (k in 0 until 3) {
             val ph = (p + k / 3f) % 1f
             val rad = maxR * ph
-            val alpha = (1f - ph) * (0.15f + 0.2f * lv)
+            val alpha = (1f - ph) * (0.25f + 0.18f * lv)
             if (rad > 1f) {
                 drawArc(
-                    color = color.copy(alpha = alpha.coerceIn(0f, 1f)),
+                    color = neonColor(0.6f + 0.15f * ph).copy(alpha = alpha.coerceIn(0f, 1f)),
                     startAngle = -38f,
                     sweepAngle = 76f,
                     useCenter = false,
                     topLeft = Offset(tx - rad, topY - rad),
                     size = Size(rad * 2f, rad * 2f),
-                    style = Stroke((1 + lv).dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(((if (glow) 5f else 1f) + lv).dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
         // телефон
-        val pw = 34.dp.toPx()
-        val ph2 = 62.dp.toPx()
+        val pw = 36.dp.toPx()
+        val ph2 = 64.dp.toPx()
         val py = topY + 6.dp.toPx()
         drawRoundRect(
-            color = color,
+            color = line,
             topLeft = Offset(phoneX - pw / 2f, py),
             size = Size(pw, ph2),
-            cornerRadius = CornerRadius(7.dp.toPx()),
-            style = Stroke(2.5.dp.toPx())
+            cornerRadius = CornerRadius(8.dp.toPx()),
+            style = Stroke(if (glow) 7.dp.toPx() else 2.5.dp.toPx())
         )
         for (i in 0 until 4) {
             val bh = (6 + i * 5).dp.toPx()
-            val bx = phoneX - 12.dp.toPx() + i * 7.dp.toPx()
+            val bx = phoneX - 12.dp.toPx() + i * 8.dp.toPx()
             val on = i < lv
             drawLine(
-                color = if (on) NeonGreen else color.copy(alpha = 0.25f),
+                color = if (on) NeonGreen else color.copy(alpha = if (glow) 0f else 0.25f),
                 start = Offset(bx, py + ph2 - 10.dp.toPx()),
                 end = Offset(bx, py + ph2 - 10.dp.toPx() - bh),
                 strokeWidth = 4.dp.toPx(),

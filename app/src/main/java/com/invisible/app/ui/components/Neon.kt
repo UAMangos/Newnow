@@ -25,34 +25,72 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.invisible.app.ui.theme.BgCard
-import com.invisible.app.ui.theme.BgVoid
+import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.CaptionStyle
-import com.invisible.app.ui.theme.DisplayStyle
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.TextSecondary
 
+/** Неоновый текст: белая сердцевина и цветное свечение. */
+@Composable
+fun NeonText(
+    text: String,
+    color: Color,
+    fontSize: TextUnit = 28.sp,
+    letterSpacing: TextUnit = 2.sp,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        modifier = modifier,
+        style = TextStyle(
+            color = Color.White,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = letterSpacing,
+            shadow = Shadow(color.copy(alpha = 0.95f), Offset.Zero, 28f)
+        )
+    )
+}
+
 @Composable
 fun NeonButton(text: String, color: Color = NeonCyan, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = Modifier
+            .shadow(14.dp, shape, ambientColor = color, spotColor = color)
             .clip(shape)
-            .background(color.copy(alpha = 0.14f))
-            .border(1.5.dp, color, shape)
+            .background(
+                Brush.horizontalGradient(listOf(color.copy(alpha = 0.34f), color.copy(alpha = 0.10f)))
+            )
+            .border(
+                1.6.dp,
+                Brush.linearGradient(listOf(color, Color.White.copy(alpha = 0.8f), color)),
+                shape
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            style = BodyStyle.copy(color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            style = BodyStyle.copy(
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                shadow = Shadow(color.copy(alpha = 0.9f), Offset.Zero, 14f)
+            )
         )
     }
 }
@@ -63,14 +101,23 @@ fun NeonCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(16.dp, shape, ambientColor = color, spotColor = color)
             .clip(shape)
-            .background(BgCard)
-            .border(1.dp, color.copy(alpha = 0.6f), shape)
-            .padding(14.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(color.copy(alpha = 0.20f), Color(0xFF13131E), Color(0xFF0E0E17))
+                )
+            )
+            .border(
+                1.4.dp,
+                Brush.linearGradient(listOf(color, color.copy(alpha = 0.18f), color.copy(alpha = 0.7f))),
+                shape
+            )
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content
     )
@@ -99,11 +146,11 @@ fun InfoRow(label: String, value: String, valueColor: Color = Color.White) {
 
 @Composable
 fun NeonBar(fraction: Float, color: Color) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(7.dp)
     Box(
         Modifier
             .fillMaxWidth()
-            .height(10.dp)
+            .height(12.dp)
             .clip(shape)
             .background(Color(0x22FFFFFF))
     ) {
@@ -112,7 +159,7 @@ fun NeonBar(fraction: Float, color: Color) {
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .fillMaxHeight()
                 .clip(shape)
-                .background(color)
+                .background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.55f), color, Color.White)))
         )
     }
 }
@@ -121,7 +168,12 @@ fun NeonBar(fraction: Float, color: Color) {
 fun SectionTitle(text: String, color: Color = NeonCyan) {
     Text(
         text = text,
-        style = BodyStyle.copy(color = color, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        style = BodyStyle.copy(
+            color = Color.White,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            shadow = Shadow(color.copy(alpha = 0.95f), Offset.Zero, 18f)
+        )
     )
 }
 
@@ -130,7 +182,7 @@ fun HintText(text: String) {
     Text(text = text, style = CaptionStyle.copy(color = TextSecondary, fontSize = 13.sp))
 }
 
-/** Общий каркас экрана: заголовок и кнопка «Назад». */
+/** Общий каркас экрана: живой фон, заголовок и кнопка «Назад». */
 @Composable
 fun ScreenScaffold(
     title: String,
@@ -138,27 +190,32 @@ fun ScreenScaffold(
     accent: Color = NeonCyan,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            NeonButton(text = "← Назад", color = accent, onClick = onBack)
-            Spacer(Modifier.width(14.dp))
-            Text(text = title, style = DisplayStyle.copy(color = accent, fontSize = 24.sp))
-        }
-        Spacer(Modifier.height(14.dp))
+    Box(Modifier.fillMaxSize()) {
+        NeonBackground()
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content
-        )
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NeonButton(text = "← Назад", color = accent) {
+                    AudioEngine.back()
+                    onBack()
+                }
+                Spacer(Modifier.width(16.dp))
+                NeonText(text = title, color = accent, fontSize = 24.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                content = content
+            )
+        }
     }
 }

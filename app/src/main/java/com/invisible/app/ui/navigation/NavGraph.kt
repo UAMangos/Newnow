@@ -1,5 +1,10 @@
 package com.invisible.app.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.Composable
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -15,7 +20,14 @@ import com.invisible.app.ui.screens.WifiRadarScreen
 fun AppNavGraph() {
     val navController = rememberNavController()
 
-    NavHost(navController = navController, startDestination = "home") {
+    NavHost(
+        navController = navController,
+        startDestination = "home",
+        enterTransition = { fadeIn(tween(380)) + scaleIn(tween(380), initialScale = 0.88f) },
+        exitTransition = { fadeOut(tween(280)) + scaleOut(tween(280), targetScale = 1.10f) },
+        popEnterTransition = { fadeIn(tween(380)) + scaleIn(tween(380), initialScale = 1.10f) },
+        popExitTransition = { fadeOut(tween(280)) + scaleOut(tween(280), targetScale = 0.88f) }
+    ) {
         composable("home") {
             HomeScreen(onNavigate = { route -> navController.navigate(route) })
         }
