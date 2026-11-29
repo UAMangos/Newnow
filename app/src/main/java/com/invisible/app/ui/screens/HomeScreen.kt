@@ -77,6 +77,7 @@ import kotlin.math.sin
 @Composable
 fun HomeScreen(onNavigate: (String) -> Unit) {
     var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
+    val haptic = LocalHapticFeedback.current
     val t = rememberInfiniteTransition(label = "cycle")
     val phase by t.animateFloat(
         initialValue = 0f,
@@ -150,8 +151,44 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                     }
                 }
             }
+
+            // подпись автора внизу: переливается, по нажатию «Хо-Хо» и окно письма
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CopyrightFooter(phase) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    AudioEngine.hoHo()
+                    onNavigate("mail")
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun CopyrightFooter(phase: Float, onClick: () -> Unit) {
+    // цвета радуги сдвигаются со временем, получается переливание
+    val colors = List(7) { i -> Color.hsv(((phase * 720f) + i * 55f) % 360f, 0.75f, 1f) }
+    Text(
+        text = "© Andrii Sheremet",
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        style = TextStyle(
+            brush = Brush.horizontalGradient(colors),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.6.sp
+        )
+    )
 }
 
 @Composable

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,7 +114,7 @@ private fun WeatherContent() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val ru = remember { Locale.forLanguageTag("ru-RU") }
-    val dateFmt = remember { SimpleDateFormat("d MMMM yyyy, EEEE", ru) }
+    val dateFmt = remember { SimpleDateFormat("d MMMM, EEEE", ru) }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", ru) }
 
     val cycle = rememberInfiniteTransition(label = "weatherCycle")
@@ -138,6 +139,7 @@ private fun WeatherContent() {
         state = try {
             val r = WeatherTools.load(context)
             joke = WeatherJokes.pick(
+                context,
                 r.weather.tempC,
                 WeatherTools.sceneOf(r.weather.code),
                 r.weather.windKmh,
@@ -232,12 +234,12 @@ private fun WeatherContent() {
                 SectionTitle("Совет синоптика", jokeColor)
                 Text(
                     text = joke,
-                    style = BodyStyle.copy(color = Color.White, fontSize = 16.sp)
+                    style = BodyStyle.copy(color = Color.White, fontSize = 17.sp, lineHeight = 25.sp)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NeonButton("Ещё шутку", jokeColor) {
                         AudioEngine.click()
-                        joke = WeatherJokes.pick(w.tempC, kind, w.windKmh, joke)
+                        joke = WeatherJokes.pick(context, w.tempC, kind, w.windKmh, joke)
                     }
                 }
             }
@@ -260,40 +262,60 @@ private fun WeatherHero(
     timeText: String,
     phase: Float
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(20.dp)
     val c1 = neonColor(phase)
     val c2 = neonColor(phase + 0.4f)
+    // белый текст с тёмной тенью: читается и на ярком, и на тёмном небе
     fun shadowed(size: Int, weight: FontWeight) = TextStyle(
         color = Color.White,
         fontSize = size.sp,
         fontWeight = weight,
-        shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 3f), 10f)
+        shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 6f)
     )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(200.dp)
             .clip(shape)
             .border(2.dp, Brush.linearGradient(listOf(c1, c2, c1)), shape)
     ) {
         WeatherScene(kind, WeatherTools.isHeavy(w.code), w.isDay, Modifier.fillMaxSize())
 
+        // затемнение сверху и снизу, чтобы текст не терялся на фоне неба
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.50f),
+                            Color.Black.copy(alpha = 0.12f),
+                            Color.Black.copy(alpha = 0.62f)
+                        )
+                    )
+                )
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(18.dp)
+                .padding(14.dp)
         ) {
-            Text("Сегодня", style = shadowed(14, FontWeight.Medium))
-            Text(dateText, style = shadowed(16, FontWeight.Bold))
-            Text(timeText, style = shadowed(34, FontWeight.Bold))
+            Text(dateText, style = shadowed(14, FontWeight.SemiBold))
+            Text(timeText, style = shadowed(22, FontWeight.Bold))
             Spacer(Modifier.weight(1f))
-            Text(tempText(w.tempC), style = shadowed(78, FontWeight.Bold))
-            Text(WeatherTools.describe(w.code), style = shadowed(20, FontWeight.SemiBold))
-            Text(
-                "Ощущается как ${tempText(w.feelsC)}  ·  ветер ${Math.round(w.windKmh)} км/ч",
-                style = shadowed(14, FontWeight.Medium)
-            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(tempText(w.tempC), style = shadowed(52, FontWeight.Bold))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.padding(bottom = 6.dp)) {
+                    Text(WeatherTools.describe(w.code), style = shadowed(17, FontWeight.SemiBold))
+                    Text(
+                        "Ощущается как ${tempText(w.feelsC)}  ·  ветер ${Math.round(w.windKmh)} км/ч",
+                        style = shadowed(13, FontWeight.Medium)
+                    )
+                }
+            }
         }
     }
 }
