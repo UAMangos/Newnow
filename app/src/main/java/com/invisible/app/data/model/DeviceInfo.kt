@@ -11,9 +11,9 @@ data class DeviceInfo(
     val ramTotalMb: Long,
     val storageUsedGb: Double,
     val storageTotalGb: Double,
-    val cpuFreqsMhz: List<Long?>,
     val cpuTempC: Float?,
     val batteryTempC: Float?,
     val batteryPercent: Int,
-    val charging: Boolean
+    val charging: Boolean,
+    val batteryCycles: Int?
 )

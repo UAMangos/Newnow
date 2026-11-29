@@ -87,22 +87,30 @@ object DeviceManager {
             ramTotalMb = ramTotal,
             storageUsedGb = stUsed,
             storageTotalGb = stTotal,
-            cpuFreqsMhz = readCpuFreqs(cores),
             cpuTempC = readCpuTemp(),
             batteryTempC = batteryTemp,
             batteryPercent = percent,
-            charging = charging
+            charging = charging,
+            batteryCycles = readBatteryCycles(bat)
         )
     }
 
-    /** Частота каждого ядра (МГц) или null, если Android не даёт доступ. */
-    private fun readCpuFreqs(cores: Int): List<Long?> =
-        (0 until cores).map { i ->
-            runCatching {
-                File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")
-                    .readText().trim().toLong() / 1000L
-            }.getOrNull()
+    /** Число циклов зарядки: из системы (Android 14+) или из файлов батареи, если доступны. */
+    private fun readBatteryCycles(bat: Intent?): Int? {
+        if (Build.VERSION.SDK_INT >= 34 && bat != null) {
+            val c = bat.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)
+            if (c > 0) return c
         }
+        val paths = listOf(
+            "/sys/class/power_supply/battery/cycle_count",
+            "/sys/class/power_supply/battery/battery_cycle"
+        )
+        for (p in paths) {
+            val v = runCatching { File(p).readText().trim().toInt() }.getOrNull()
+            if (v != null && v > 0) return v
+        }
+        return null
+    }
 
     /** Температура процессора из термальных зон, если доступна. */
     private fun readCpuTemp(): Float? {

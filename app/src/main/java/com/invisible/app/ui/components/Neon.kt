@@ -204,7 +204,7 @@ fun ScreenScaffold(
                     AudioEngine.back()
                     onBack()
                 }
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(34.dp))
                 NeonText(text = title, color = accent, fontSize = 24.sp)
             }
             Spacer(Modifier.height(16.dp))

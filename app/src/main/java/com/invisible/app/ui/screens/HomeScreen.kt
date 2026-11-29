@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -69,6 +70,9 @@ import com.invisible.app.ui.theme.NeonGreen
 import com.invisible.app.ui.theme.neonColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun HomeScreen(onNavigate: (String) -> Unit) {
@@ -133,14 +137,17 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        NeonTile("Мой телефон", "память · CPU · батарея", 0, phase, 0.00f, side) { onNavigate("device") }
+                        NeonTile("Мой телефон", "память · батарея", 0, phase, 0.00f, side) { onNavigate("device") }
                         NeonTile("Wi-Fi", "сети · радар", 1, phase, 0.20f, side) { onNavigate("wifi") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                         NeonTile("Bluetooth", "устройства рядом", 2, phase, 0.40f, side) { onNavigate("bluetooth") }
                         NeonTile("GPS", "координаты · сонар", 3, phase, 0.60f, side) { onNavigate("gps") }
                     }
-                    NeonTile("Сотовая вышка", "сигнал · дистанция", 4, phase, 0.80f, side) { onNavigate("cellular") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        NeonTile("Сотовая вышка", "сигнал · дистанция", 4, phase, 0.80f, side) { onNavigate("cellular") }
+                        NeonTile("Погода", "небо · что надеть", 5, phase, 0.90f, side) { onNavigate("weather") }
+                    }
                 }
             }
         }
@@ -368,6 +375,33 @@ private fun DrawScope.drawTileIcon(kind: Int, color: Color, c: Offset, s: Float,
             drawLine(color, Offset(c.x, c.y + r * 0.6f), Offset(c.x, c.y + r * 1.4f), sw, cap = cap)
             drawLine(color, Offset(c.x - r * 1.4f, c.y), Offset(c.x - r * 0.6f, c.y), sw, cap = cap)
             drawLine(color, Offset(c.x + r * 0.6f, c.y), Offset(c.x + r * 1.4f, c.y), sw, cap = cap)
+        }
+        5 -> { // погода: солнце и облако
+            val sc = Offset(c.x - s * 0.22f, c.y - s * 0.26f)
+            val r = s * 0.24f
+            drawCircle(color, r, sc, style = Stroke(sw))
+            for (i in 0 until 6) {
+                val a = ((110f + i * 48f) * (PI / 180.0)).toFloat()
+                drawLine(
+                    color,
+                    Offset(sc.x + cos(a) * r * 1.45f, sc.y + sin(a) * r * 1.45f),
+                    Offset(sc.x + cos(a) * r * 1.95f, sc.y + sin(a) * r * 1.95f),
+                    sw,
+                    cap = cap
+                )
+            }
+            val cx = c.x + s * 0.10f
+            val b = c.y + s * 0.50f
+            val l = cx - s * 0.45f
+            val rr = cx + s * 0.45f
+            val cloud = Path().apply {
+                moveTo(l + s * 0.15f, b)
+                arcTo(Rect(l, b - s * 0.30f, l + s * 0.30f, b), 90f, 180f, false)
+                arcTo(Rect(cx - s * 0.25f, b - s * 0.52f, cx + s * 0.15f, b - s * 0.12f), 180f, 180f, false)
+                arcTo(Rect(rr - s * 0.30f, b - s * 0.30f, rr, b), 270f, 180f, false)
+                close()
+            }
+            drawPath(cloud, color, style = Stroke(sw, cap = cap, join = StrokeJoin.Round))
         }
         else -> { // вышка
             val top = Offset(c.x, c.y - s * 0.55f)

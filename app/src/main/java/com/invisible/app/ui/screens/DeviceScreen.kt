@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.invisible.app.data.model.DeviceInfo
 import com.invisible.app.data.system.DeviceManager
@@ -90,17 +89,10 @@ fun DeviceScreen(onBack: () -> Unit) {
                     "Температура процессора",
                     d.cpuTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
                 )
-            }
-
-            NeonCard(NeonMagenta) {
-                SectionTitle("Частоты ядер процессора", NeonMagenta)
-                val anyFreq = d.cpuFreqsMhz.any { it != null }
-                d.cpuFreqsMhz.forEachIndexed { i, f ->
-                    InfoRow("Ядро $i", if (f != null) "$f МГц" else "—", Color.White)
-                }
-                if (!anyFreq) {
-                    HintText("Новые версии Android не дают приложениям читать частоты ядер, поэтому значения недоступны. Загрузка процессора в процентах тоже закрыта системой.")
-                }
+                InfoRow(
+                    "Циклы зарядки",
+                    d.batteryCycles?.toString() ?: "недоступно"
+                )
             }
         }
     }

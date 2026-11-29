@@ -37,8 +37,9 @@ fun PrivacyDialog(onAccept: () -> Unit) {
                 style = BodyStyle.copy(fontSize = 15.sp)
             )
             Text(
-                text = "Единственное исключение: необязательный запрос к базе OpenCellID. " +
-                    "Он выполняется только если вы сами введёте свой API-ключ на экране «Сотовая вышка».",
+                text = "Исключения: экран «Погода» отправляет примерные координаты в сервисы Open-Meteo и OpenStreetMap, " +
+                    "чтобы узнать погоду и название места, а необязательный запрос к OpenCellID выполняется " +
+                    "только если вы сами введёте свой API-ключ на экране «Сотовая вышка».",
                 style = BodyStyle.copy(fontSize = 15.sp)
             )
             Spacer(Modifier.height(6.dp))
