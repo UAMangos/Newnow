@@ -1,47 +1,47 @@
 package com.invisible.app.ui.screens
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.components.NeonBackground
 import com.invisible.app.ui.components.NeonCanvas
 import com.invisible.app.ui.theme.neonColor
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val SPHERE_POINTS = 280
-private const val BEAT_MS = 1400
-private const val SPLASH_TOTAL_MS = 60_000L
-private const val SKIP_AFTER_MS = 7_000L
+private const val BEAT_S = 1.4f
+private const val SPLASH_TOTAL_S = 60f
+private const val SKIP_AFTER_S = 7f          // полоса заполняется ровно за 7 секунд
 private const val SOUND_FADE_MS = 900L
+private const val TWO_PI = (2.0 * PI).toFloat()
 
-/** Линии между соседними точками шара (каркас). Только они остались прямыми линиями на заставке. */
+/** Линии между соседними точками шара (каркас). */
 private const val SHOW_SPHERE_LINES = true
 
 private fun beat(p: Float, center: Float, width: Float): Float {
@@ -56,64 +56,50 @@ private fun waveProgress(phase: Float, hit: Float, life: Float): Float {
 }
 
 /**
- * Заставка до 60 секунд (после 7-й секунды нажатие в любом месте переводит на главный экран): вращающийся объёмный шар из точек и линий.
- * Шар «дышит»: многослойное мягкое свечение медленно перетекает между полутонами,
- * поверх дыхания идут два мягких удара сердца, по экрану расходятся плавные волны.
+ * Заставка до 60 секунд. Вращающийся объёмный шар из точек и линий, дыхание, два удара сердца,
+ * плавные волны. Внизу неоновая полоса загрузки: заполняется ровно за 7 секунд, после чего
+ * нажатие в любом месте переводит на главный экран, а заполненная полоса красиво пульсирует.
+ *
+ * Все анимации считаются от единого покадрового времени (withFrameNanos), поэтому ход
+ * синхронизирован с частотой дисплея (60/90/120 Гц) и не имеет «скачков» на перезапуске циклов.
+ * Время читается только на этапе рисования — рекомпозиций на каждый кадр нет.
  */
 @Composable
 fun SplashScreen(onFinished: () -> Unit) {
-    val t = rememberInfiniteTransition(label = "heart")
-    val phase by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(BEAT_MS, easing = LinearEasing), RepeatMode.Restart),
-        label = "heartPhase"
-    )
-    val spin by t.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin"
-    )
-    val colorT by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
-        label = "colorT"
-    )
-    // медленное «дыхание»: ease-in-out вперёд и назад
-    val breath by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "breath"
-    )
-    // защита от двойного вызова (тап + конец таймера)
+    var time by remember { mutableStateOf(0f) }
     var done by remember { mutableStateOf(false) }
+    var canSkip by remember { mutableStateOf(false) }
+    val onFinishedState by rememberUpdatedState(onFinished)
+
+    // защита от двойного вызова (тап + конец таймера)
     val finish: () -> Unit = {
         if (!done) {
             done = true
-            // сердцебиение больше не запускается, а уже звучащее плавно затухает
             AudioEngine.fadeOutSplash(SOUND_FADE_MS)
-            onFinished()
+            onFinishedState()
         }
     }
-    // до 7-й секунды нажатия игнорируются, потом экран можно пропустить
-    var canSkip by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        delay(SKIP_AFTER_MS)
-        canSkip = true
-    }
-    LaunchedEffect(Unit) {
-        delay(SPLASH_TOTAL_MS)
-        finish()
-    }
-    LaunchedEffect(Unit) {
-        delay(110)
+        var start = -1L
+        var lastBeat = -1
         while (!done) {
-            AudioEngine.heartbeat()
-            delay(BEAT_MS.toLong())
+            var fireBeat = false
+            var timeUp = false
+            withFrameNanos { now ->
+                if (start < 0L) start = now
+                val t = (now - start) / 1_000_000_000f
+                time = t
+                if (!canSkip && t >= SKIP_AFTER_S) canSkip = true
+                val idx = floor((t - 0.11f) / BEAT_S).toInt()
+                if (idx > lastBeat) {
+                    lastBeat = idx
+                    fireBeat = true
+                }
+                if (t >= SPLASH_TOTAL_S) timeUp = true
+            }
+            if (fireBeat && !done) AudioEngine.heartbeat()
+            if (timeUp) finish()
         }
     }
 
@@ -121,6 +107,7 @@ fun SplashScreen(onFinished: () -> Unit) {
     val px = remember { FloatArray(SPHERE_POINTS) }
     val py = remember { FloatArray(SPHERE_POINTS) }
     val pd = remember { FloatArray(SPHERE_POINTS) }
+    val order = remember { IntArray(SPHERE_POINTS) { it } }
     val pts = remember {
         Array(SPHERE_POINTS) { i ->
             val y = 1f - 2f * (i + 0.5f) / SPHERE_POINTS
@@ -152,6 +139,15 @@ fun SplashScreen(onFinished: () -> Unit) {
         NeonBackground(grid = false) // без сетки и горизонта под шаром
 
         NeonCanvas(Modifier.fillMaxSize(), 20.dp) { glow ->
+            val t = time
+
+            // --- фазы, все непрерывные (синусоиды / пилы без разрывов) ---
+            val phase = (t / BEAT_S) % 1f
+            val spin = (t / 14f % 1f) * TWO_PI
+            val colorT = (t / 6f) % 1f
+            val breath = 0.5f - 0.5f * cos(t / 4.2f * TWO_PI)          // 0..1, плавно туда-обратно
+            val breath2 = 0.5f - 0.5f * cos(t / 6.3f * TWO_PI + 1.3f)  // медленная вторая гармоника
+
             val b1 = beat(phase, 0.10f, 0.070f)
             val b2 = beat(phase, 0.27f, 0.070f)
             val intensity = maxOf(b1, 0.8f * b2)
@@ -161,7 +157,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             val radius = size.minDimension * 0.30f * scale
             val cs = cos(spin)
             val sn = sin(spin)
-            val tilt = 0.42f
+            val tilt = 0.42f + 0.05f * sin(t / 9f * TWO_PI) // лёгкое покачивание оси
             val ct = cos(tilt)
             val st = sin(tilt)
 
@@ -180,22 +176,34 @@ fun SplashScreen(onFinished: () -> Unit) {
                 py[i] = c.y + y2 * radius * persp
                 pd[i] = (z2 + 1f) / 2f
             }
+            // сортировка «дальние → ближние» (почти отсортировано между кадрами, вставками дёшево)
+            for (i in 1 until SPHERE_POINTS) {
+                val k = order[i]
+                val v = pd[k]
+                var j = i - 1
+                while (j >= 0 && pd[order[j]] > v) {
+                    order[j + 1] = order[j]
+                    j--
+                }
+                order[j + 1] = k
+            }
 
-            // многослойное свечение: шесть мягких радиальных слоёв разных оттенков,
-            // каждый дышит со своим размахом, полутона плавно перетекают
-            val layers = 6
+            // многослойное свечение: восемь мягких радиальных слоёв, каждый со своей фазой дыхания
+            val layers = 8
             if (!glow) for (k in layers - 1 downTo 0) {
                 val f = k / (layers - 1f)
-                val rad = radius * (0.85f + 1.95f * f) * (1f + 0.07f * breath * (f + 0.3f))
-                val col = neonColor(colorT + 0.07f * k + 0.12f * breath)
-                val a = ((0.20f - 0.12f * f) * (0.65f + 0.55f * breath) + 0.18f * intensity * (1f - 0.5f * f))
+                val localBreath = (1f - f) * breath + f * breath2
+                val rad = radius * (0.80f + 2.05f * f) * (1f + 0.08f * localBreath * (f + 0.3f))
+                val col = neonColor(colorT + 0.06f * k + 0.12f * breath)
+                val a = ((0.18f - 0.11f * f) * (0.65f + 0.55f * localBreath) + 0.16f * intensity * (1f - 0.5f * f))
                     .coerceIn(0f, 0.7f)
                 val inner = lerp(col, Color.White, 0.35f * (1f - f))
                 drawCircle(
                     Brush.radialGradient(
                         0f to inner.copy(alpha = a),
-                        0.45f to col.copy(alpha = a * 0.55f),
-                        0.80f to col.copy(alpha = a * 0.14f),
+                        0.30f to col.copy(alpha = a * 0.80f),
+                        0.55f to col.copy(alpha = a * 0.38f),
+                        0.78f to col.copy(alpha = a * 0.10f),
                         1f to Color.Transparent,
                         center = c,
                         radius = rad
@@ -205,12 +213,29 @@ fun SplashScreen(onFinished: () -> Unit) {
                 )
             }
 
+            // объём тела шара: мягкая «стеклянная» заливка + затемнение к краю
+            if (!glow) {
+                val bodyR = radius * 1.03f
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to shell.copy(alpha = 0.10f + 0.05f * intensity),
+                        0.65f to shell.copy(alpha = 0.05f),
+                        0.92f to core.copy(alpha = 0.14f + 0.06f * intensity),
+                        1f to Color.Transparent,
+                        center = c,
+                        radius = bodyR
+                    ),
+                    bodyR,
+                    c
+                )
+            }
+
             // ударные волны от двух ударов
             val w1 = waveProgress(phase, 0.10f, 0.60f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
             val w2 = waveProgress(phase, 0.27f, 0.50f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
             if (w1 >= 0f) {
                 drawCircle(
-                    core.copy(alpha = (1f - w1) * (if (glow) 0.9f else 0.7f)),
+                    core.copy(alpha = (1f - w1) * (1f - w1) * (if (glow) 0.9f else 0.7f)),
                     radius * (1.0f + 1.1f * w1),
                     c,
                     style = Stroke(((if (glow) 9f else 3f) * (1f - w1) + 1f).dp.toPx())
@@ -218,7 +243,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             }
             if (w2 >= 0f) {
                 drawCircle(
-                    shell.copy(alpha = (1f - w2) * (if (glow) 0.8f else 0.55f)),
+                    shell.copy(alpha = (1f - w2) * (1f - w2) * (if (glow) 0.8f else 0.55f)),
                     radius * (1.0f + 0.8f * w2),
                     c,
                     style = Stroke(((if (glow) 7f else 2f) * (1f - w2) + 1f).dp.toPx())
@@ -239,7 +264,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                 val b = e[1]
                 val depth = (pd[a] + pd[b]) / 2f
                 val col = lerp(core, shell, ((py[a] - (c.y - radius)) / (2f * radius)).coerceIn(0f, 1f))
-                val alpha = (0.10f + 0.65f * depth) * (0.75f + 0.5f * intensity)
+                val alpha = (0.08f + 0.67f * depth * depth) * (0.75f + 0.5f * intensity)
                 drawLine(
                     col.copy(alpha = alpha.coerceIn(0f, 1f)),
                     Offset(px[a], py[a]),
@@ -248,20 +273,121 @@ fun SplashScreen(onFinished: () -> Unit) {
                 )
             }
 
-            // точки со свечением
-            for (i in 0 until SPHERE_POINTS) {
+            // точки со свечением, от дальних к ближним
+            for (n in 0 until SPHERE_POINTS) {
+                val i = order[n]
                 val d = pd[i]
                 val col = lerp(core, shell, ((py[i] - (c.y - radius)) / (2f * radius)).coerceIn(0f, 1f))
                 val r = (1.2f + 2.6f * d) * scale
                 if (glow) {
                     drawCircle(col.copy(alpha = 0.35f + 0.5f * d), (r * 3.2f).dp.toPx(), Offset(px[i], py[i]))
                 } else {
-                    drawCircle(col.copy(alpha = 0.25f + 0.5f * d), (r * 2f).dp.toPx(), Offset(px[i], py[i]))
+                    drawCircle(col.copy(alpha = 0.18f + 0.45f * d), (r * 2.6f).dp.toPx(), Offset(px[i], py[i]))
+                    drawCircle(col.copy(alpha = 0.30f + 0.45f * d), (r * 1.6f).dp.toPx(), Offset(px[i], py[i]))
                     drawCircle(
                         lerp(col, Color.White, 0.55f * d + 0.2f * intensity),
                         r.dp.toPx(),
                         Offset(px[i], py[i])
                     )
+                }
+            }
+
+            // блик сверху-слева — даёт ощущение объёмного стекла
+            if (!glow) {
+                val hc = Offset(c.x - radius * 0.38f, c.y - radius * 0.42f)
+                val hr = radius * 0.70f
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to Color.White.copy(alpha = 0.16f + 0.08f * intensity),
+                        0.5f to Color.White.copy(alpha = 0.04f),
+                        1f to Color.Transparent,
+                        center = hc,
+                        radius = hr
+                    ),
+                    hr,
+                    hc
+                )
+            }
+
+            // --- неоновая полоса загрузки под шаром ---
+            val barW = size.width * 0.56f
+            val barH = 6.dp.toPx()
+            val bx = (size.width - barW) / 2f
+            val by = max(size.height * 0.80f, c.y + radius * 1.45f)
+            val progress = (t / SKIP_AFTER_S).coerceIn(0f, 1f) // линейно: ровно 7 секунд
+            val full = t >= SKIP_AFTER_S
+            // после заполнения — плавная пульсация (период 1.6 с, старт с нуля без скачка)
+            val pulseRaw = if (full) 0.5f - 0.5f * cos((t - SKIP_AFTER_S) / 1.6f * TWO_PI) else 0f
+            val pulse = pulseRaw * pulseRaw * (3f - 2f * pulseRaw)
+            val fillAlpha = if (full) 0.55f + 0.45f * pulse else 1f
+            val glowBoost = if (full) 0.35f + 0.65f * pulse else 0.55f
+
+            val corner = CornerRadius(barH / 2f, barH / 2f)
+
+            // трек
+            if (!glow) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.07f),
+                    topLeft = Offset(bx, by),
+                    size = Size(barW, barH),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = shell.copy(alpha = 0.35f),
+                    topLeft = Offset(bx, by),
+                    size = Size(barW, barH),
+                    cornerRadius = corner,
+                    style = Stroke(1.dp.toPx())
+                )
+            }
+
+            val fw = barW * progress
+            if (fw > 1f) {
+                val brush = Brush.horizontalGradient(
+                    colors = listOf(core, shell),
+                    startX = bx,
+                    endX = bx + barW
+                )
+                if (glow) {
+                    val extra = barH * 2.4f
+                    drawRoundRect(
+                        brush = brush,
+                        topLeft = Offset(bx, by - extra / 2f + barH / 2f),
+                        size = Size(fw, extra),
+                        cornerRadius = CornerRadius(extra / 2f, extra / 2f),
+                        alpha = (glowBoost * fillAlpha).coerceIn(0f, 1f)
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = brush,
+                        topLeft = Offset(bx, by),
+                        size = Size(fw, barH),
+                        cornerRadius = corner,
+                        alpha = fillAlpha.coerceIn(0f, 1f)
+                    )
+                    // светлая сердцевина полосы
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = (0.28f * fillAlpha).coerceIn(0f, 1f)),
+                        topLeft = Offset(bx, by + barH * 0.28f),
+                        size = Size(fw, barH * 0.30f),
+                        cornerRadius = CornerRadius(barH * 0.15f, barH * 0.15f)
+                    )
+                    // яркая «искра» на переднем крае, пока идёт загрузка
+                    if (!full) {
+                        val hx = bx + fw
+                        val hy = by + barH / 2f
+                        drawCircle(
+                            Brush.radialGradient(
+                                0f to Color.White.copy(alpha = 0.9f),
+                                0.4f to shell.copy(alpha = 0.5f),
+                                1f to Color.Transparent,
+                                center = Offset(hx, hy),
+                                radius = barH * 2.2f
+                            ),
+                            barH * 2.2f,
+                            Offset(hx, hy)
+                        )
+                    }
                 }
             }
         }

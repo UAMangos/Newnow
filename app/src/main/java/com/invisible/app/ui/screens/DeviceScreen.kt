@@ -5,23 +5,39 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.invisible.app.data.model.DeviceInfo
 import com.invisible.app.data.system.DeviceManager
 import com.invisible.app.data.system.NetSpeed
 import com.invisible.app.data.system.NetSpeedMonitor
 import com.invisible.app.ui.components.HintText
-import com.invisible.app.ui.components.InfoRow
-import com.invisible.app.ui.components.NeonBar
-import com.invisible.app.ui.components.NeonCard
 import com.invisible.app.ui.components.ScreenScaffold
-import com.invisible.app.ui.components.SectionTitle
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonGreen
 import com.invisible.app.ui.theme.NeonMagenta
@@ -36,16 +52,19 @@ private fun NeonSpeedText(bps: Double?): String = NetSpeedMonitor.format(bps)
 
 private fun fmt1(v: Double): String = String.format(Locale.US, "%.1f", v)
 
-private const val CYCLES_UNSUPPORTED = "Не поддерживается устройством"
+private const val CYCLES_HIDDEN = "Скрыто системой Android"
 
 /**
- * Циклы заряда батареи.
- *  - Android 14+: EXTRA_CYCLE_COUNT из ACTION_BATTERY_CHANGED.
- *  - Ниже (и если система на 14+ ничего не отдала): файлы ядра cycle_count.
- *  - Иначе null (экран покажет «Не поддерживается устройством»).
- * Значения <= 0 считаем «не отдаётся»: многие прошивки пишут туда 0 или -1 как заглушку.
+ * Циклы заряда батареи. Проверяем по порядку:
+ *  1) Intent.EXTRA_CYCLE_COUNT из ACTION_BATTERY_CHANGED (Android 14+);
+ *  2) BatteryManager.BATTERY_PROPERTY_CYCLE_COUNT (константа берётся через рефлексию —
+ *     в публичном SDK её может не быть, тогда шаг тихо пропускается);
+ *  3) файлы ядра cycle_count (battery, bms, max170xx_battery).
+ * Значения <= 0 считаем «не отдаётся»: многие прошивки пишут 0 или -1 как заглушку.
+ * Если все пути закрыты системой — null (экран покажет «Скрыто системой Android»).
  */
 private fun readCycleCount(context: Context): Int? {
+    // 1) Intent (Android 14+)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         val intent = runCatching {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -53,9 +72,20 @@ private fun readCycleCount(context: Context): Int? {
         val c = intent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) ?: -1
         if (c > 0) return c
     }
+
+    // 2) BatteryManager.getIntProperty(BATTERY_PROPERTY_CYCLE_COUNT) через рефлексию
+    val prop = runCatching {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val id = BatteryManager::class.java.getField("BATTERY_PROPERTY_CYCLE_COUNT").getInt(null)
+        bm.getIntProperty(id)
+    }.getOrNull()
+    if (prop != null && prop > 0 && prop != Int.MIN_VALUE) return prop
+
+    // 3) файлы ядра
     val paths = listOf(
         "/sys/class/power_supply/battery/cycle_count",
-        "/sys/class/power_supply/bms/cycle_count"
+        "/sys/class/power_supply/bms/cycle_count",
+        "/sys/class/power_supply/max170xx_battery/cycle_count"
     )
     for (p in paths) {
         val v = runCatching { File(p).readText().trim().toInt() }.getOrNull()
@@ -64,11 +94,77 @@ private fun readCycleCount(context: Context): Int? {
     return null
 }
 
+// ---------- компактные элементы оформления (меньше отступов и шрифты) ----------
+
+@Composable
+private fun CCard(
+    accent: Color,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(accent.copy(alpha = 0.06f))
+            .border(1.dp, accent.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun CTitle(text: String, color: Color = NeonCyan) {
+    BasicText(
+        text,
+        style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+    )
+}
+
+@Composable
+private fun CRow(label: String, value: String, valueColor: Color = Color.White) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BasicText(
+            label,
+            style = TextStyle(color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+        )
+        BasicText(
+            value,
+            style = TextStyle(color = valueColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        )
+    }
+}
+
+@Composable
+private fun CBar(fraction: Float, color: Color) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.08f))
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .height(6.dp)
+                .clip(shape)
+                .background(color)
+        )
+    }
+}
+
 @Composable
 fun DeviceScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var info by remember { mutableStateOf<DeviceInfo?>(null) }
-    var cycleText by remember { mutableStateOf(CYCLES_UNSUPPORTED) }
+    var cycleText by remember { mutableStateOf(CYCLES_HIDDEN) }
 
     // Обновляем данные каждые 2 секунды, пока экран открыт
     LaunchedEffect(Unit) {
@@ -77,7 +173,7 @@ fun DeviceScreen(onBack: () -> Unit) {
                 DeviceManager.read(context) to readCycleCount(context)
             }
             info = read
-            cycleText = cycles?.toString() ?: CYCLES_UNSUPPORTED
+            cycleText = cycles?.toString() ?: CYCLES_HIDDEN
             delay(2000)
         }
     }
@@ -92,70 +188,82 @@ fun DeviceScreen(onBack: () -> Unit) {
         if (d == null) {
             HintText("Загрузка…")
         } else {
-            NeonCard(NeonCyan) {
-                SectionTitle("Устройство")
-                InfoRow("Имя устройства", d.deviceName)
-                InfoRow(
-                    "Модель",
-                    if (d.modelFriendly != null) "${d.modelFriendly} (${d.modelCode})" else d.modelCode
-                )
-                InfoRow("Производитель", d.manufacturer)
-                InfoRow("Процессор", d.processor)
-                InfoRow("Ядер", d.coresCount.toString())
-            }
-
-            NeonCard(NeonMagenta) {
-                SectionTitle("Оперативная память", NeonMagenta)
-                val frac = if (d.ramTotalMb > 0) d.ramUsedMb.toFloat() / d.ramTotalMb else 0f
-                NeonBar(frac, NeonMagenta)
-                InfoRow("Занято", "${fmt1(d.ramUsedMb / 1024.0)} ГБ")
-                InfoRow("Свободно", "${fmt1((d.ramTotalMb - d.ramUsedMb) / 1024.0)} ГБ")
-                InfoRow("Всего", "${fmt1(d.ramTotalMb / 1024.0)} ГБ")
-            }
-
-            NeonCard(NeonGreen) {
-                SectionTitle("Внутренняя память", NeonGreen)
-                val frac = if (d.storageTotalGb > 0) (d.storageUsedGb / d.storageTotalGb).toFloat() else 0f
-                NeonBar(frac, NeonGreen)
-                InfoRow("Занято", "${fmt1(d.storageUsedGb)} ГБ")
-                InfoRow("Свободно", "${fmt1(d.storageTotalGb - d.storageUsedGb)} ГБ")
-                InfoRow("Всего", "${fmt1(d.storageTotalGb)} ГБ")
-            }
-
-            NeonCard(NeonCyan) {
-                SectionTitle("Батарея")
-                NeonBar(d.batteryPercent / 100f, if (d.batteryPercent <= 20) NeonRed else NeonCyan)
-                InfoRow(
-                    "Заряд",
-                    "${d.batteryPercent}%" + if (d.charging) " (заряжается)" else ""
-                )
-                InfoRow(
-                    "Нагрев",
-                    d.batteryTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
-                )
-                InfoRow("Циклы заряда", cycleText)
-                if (d.fullEstimateMah != null && d.designMah != null && d.designMah > 0) {
-                    val health = (d.fullEstimateMah * 100 / d.designMah).coerceIn(0, 100)
-                    InfoRow("Состояние (оценка)", "≈ $health %")
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // 1. Устройство (без строки «Ядер»)
+                CCard(NeonCyan, Modifier.fillMaxWidth()) {
+                    CTitle("Устройство")
+                    CRow("Имя устройства", d.deviceName)
+                    CRow(
+                        "Модель",
+                        if (d.modelFriendly != null) "${d.modelFriendly} (${d.modelCode})" else d.modelCode
+                    )
+                    CRow("Производитель", d.manufacturer)
+                    CRow("Процессор", d.processor)
                 }
-            }
 
-            NeonCard(NeonGreen) {
-                SectionTitle("Скорость интернета", NeonGreen)
-                val sp = speed
-                if (sp == null) {
-                    HintText("Измеряю…")
-                } else {
-                    val linkDown = sp.linkDownKbps
-                    val frac = if (sp.downBps != null && linkDown != null && linkDown > 0) {
-                        (sp.downBps / 1000.0 / linkDown).toFloat()
-                    } else {
-                        0f
+                // 2 + 3. Оперативная и внутренняя память рядом, «Всего» первой строкой
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CCard(NeonMagenta, Modifier.weight(1f)) {
+                        CTitle("Оперативная", NeonMagenta)
+                        val frac = if (d.ramTotalMb > 0) d.ramUsedMb.toFloat() / d.ramTotalMb else 0f
+                        CBar(frac, NeonMagenta)
+                        CRow("Всего", "${fmt1(d.ramTotalMb / 1024.0)} ГБ")
+                        CRow("Занято", "${fmt1(d.ramUsedMb / 1024.0)} ГБ")
+                        CRow("Свободно", "${fmt1((d.ramTotalMb - d.ramUsedMb) / 1024.0)} ГБ")
                     }
-                    NeonBar(frac, NeonGreen)
-                    InfoRow("Загрузка ↓", NeonSpeedText(sp.downBps), NeonGreen)
-                    InfoRow("Отдача ↑", NeonSpeedText(sp.upBps), NeonCyan)
-                    InfoRow("Подключение", sp.transport)
+                    CCard(NeonGreen, Modifier.weight(1f)) {
+                        CTitle("Внутренняя", NeonGreen)
+                        val frac = if (d.storageTotalGb > 0) (d.storageUsedGb / d.storageTotalGb).toFloat() else 0f
+                        CBar(frac, NeonGreen)
+                        CRow("Всего", "${fmt1(d.storageTotalGb)} ГБ")
+                        CRow("Занято", "${fmt1(d.storageUsedGb)} ГБ")
+                        CRow("Свободно", "${fmt1(d.storageTotalGb - d.storageUsedGb)} ГБ")
+                    }
+                }
+
+                // 4. Батарея
+                CCard(NeonCyan, Modifier.fillMaxWidth()) {
+                    CTitle("Батарея")
+                    CBar(d.batteryPercent / 100f, if (d.batteryPercent <= 20) NeonRed else NeonCyan)
+                    CRow(
+                        "Заряд",
+                        "${d.batteryPercent}%" + if (d.charging) " (заряжается)" else ""
+                    )
+                    CRow(
+                        "Нагрев",
+                        d.batteryTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
+                    )
+                    CRow("Циклы заряда", cycleText)
+                    if (d.fullEstimateMah != null && d.designMah != null && d.designMah > 0) {
+                        val health = (d.fullEstimateMah * 100 / d.designMah).coerceIn(0, 100)
+                        CRow("Состояние (оценка)", "≈ $health %")
+                    }
+                }
+
+                // 5. Скорость интернета, «Подключение» первой строкой
+                CCard(NeonGreen, Modifier.fillMaxWidth()) {
+                    CTitle("Скорость интернета", NeonGreen)
+                    val sp = speed
+                    if (sp == null) {
+                        HintText("Измеряю…")
+                    } else {
+                        val linkDown = sp.linkDownKbps
+                        val frac = if (sp.downBps != null && linkDown != null && linkDown > 0) {
+                            (sp.downBps / 1000.0 / linkDown).toFloat()
+                        } else {
+                            0f
+                        }
+                        CBar(frac, NeonGreen)
+                        CRow("Подключение", sp.transport)
+                        CRow("Загрузка ↓", NeonSpeedText(sp.downBps), NeonGreen)
+                        CRow("Отдача ↑", NeonSpeedText(sp.upBps), NeonCyan)
+                    }
                 }
             }
         }

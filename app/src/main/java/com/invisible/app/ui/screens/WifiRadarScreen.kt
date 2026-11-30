@@ -1,13 +1,10 @@
 package com.invisible.app.ui.screens
 
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,19 +17,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,16 +49,25 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.location.LocationManagerCompat
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.data.system.WifiState
@@ -65,16 +79,20 @@ import com.invisible.app.ui.components.PermissionGate
 import com.invisible.app.ui.components.ScreenScaffold
 import com.invisible.app.ui.components.SectionTitle
 import com.invisible.app.ui.components.SignalBars
-import com.invisible.app.ui.components.WifiWavesView
 import com.invisible.app.ui.components.signalColor
 import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.CaptionStyle
 import com.invisible.app.ui.theme.NeonCyan
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** Голубой неон — сканирование эфира. */
@@ -82,6 +100,24 @@ private val ScanColor = Color(0xFF00E5FF)
 
 /** Изумрудный неон — проверка локальной сети. */
 private val LanColor = Color(0xFF00FF9D)
+
+private const val TWO_PI = (2.0 * PI).toFloat()
+private const val SCAN_MS = 3000L
+private const val SLEEP_LOOP_MS = 8000L
+
+// ============================================================================
+//  Данные для списков во всплывающих окнах
+// ============================================================================
+
+/** Найденная Wi-Fi сеть. */
+data class FoundNetwork(val ssid: String, val rssi: Int, val band: String, val security: String)
+
+/** Найденное устройство в локальной сети. */
+data class FoundDevice(val ip: String, val name: String?, val mac: String? = null)
+
+// ============================================================================
+//  Главный экран Wi-Fi
+// ============================================================================
 
 /** Главный экран Wi-Fi: подробности текущего подключения и переходы на два вложенных экрана. */
 @Composable
@@ -120,8 +156,8 @@ private fun WifiMain(onScan: () -> Unit, onLan: () -> Unit) {
 
     val s = state
 
-    // центральная анимация: от значка Wi-Fi неторопливо расходятся мягкие голубые волны
-    WifiWavesView(color = NeonCyan)
+    // центральная анимация: неторопливые мягкие волны от значка Wi-Fi, цвет плавно перетекает
+    CalmWifiWaves(NeonCyan)
 
     NeonCard(NeonCyan) {
         SectionTitle("Текущее подключение", NeonCyan)
@@ -132,10 +168,8 @@ private fun WifiMain(onScan: () -> Unit, onLan: () -> Unit) {
         } else {
             InfoRow("Название (SSID)", s.ssid ?: "скрыто")
             SignalRow(s.rssi)
-            InfoRow(
-                "Частота",
-                if (s.frequencyMhz > 0) "${s.band} (${s.frequencyMhz} МГц)" else "—"
-            )
+            // только значение диапазона, без скобок и МГц
+            InfoRow("Частота", if (s.frequencyMhz > 0) s.band else "—")
             InfoRow("Канал", s.channel?.toString() ?: "—")
             InfoRow("Скорость линка", if (s.speedMbps > 0) "${s.speedMbps} Мбит/с" else "—")
             InfoRow("Локальный IP", s.ip ?: "—")
@@ -157,11 +191,11 @@ private fun WifiMain(onScan: () -> Unit, onLan: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        VolumeButton("Сканировать сети Wi-Fi", ScanColor) {
+        VolumeButton("сканировать сети WiFi", ScanColor) {
             AudioEngine.softScan()
             onScan()
         }
-        VolumeButton("Кто в моей сети", LanColor) {
+        VolumeButton("кто в моей сети", LanColor) {
             AudioEngine.softScan()
             onLan()
         }
@@ -193,7 +227,97 @@ private fun SignalRow(rssi: Int) {
 }
 
 // ============================================================================
-//  Общие элементы (используются также в GpsSonarScreen.kt и вложенном экране сканирования)
+//  Покадровые часы (плавно на 60/90/120 Гц, чтение только на этапе рисования)
+// ============================================================================
+
+@Composable
+private fun rememberClock(): State<Float> {
+    val s = remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var start = -1L
+        while (true) {
+            withFrameNanos { now ->
+                if (start < 0L) start = now
+                s.value = (now - start) / 1_000_000_000f
+            }
+        }
+    }
+    return s
+}
+
+/** Фаза в «циклах» (0..1000), скорость можно менять на лету без скачков. */
+@Composable
+private fun rememberPhase(speed: Float): State<Float> {
+    val sp = rememberUpdatedState(speed)
+    val s = remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var last = -1L
+        while (true) {
+            withFrameNanos { now ->
+                if (last >= 0L) s.value = (s.value + (now - last) / 1_000_000_000f * sp.value) % 1000f
+                last = now
+            }
+        }
+    }
+    return s
+}
+
+// ============================================================================
+//  Спокойные волны главного экрана
+// ============================================================================
+
+@Composable
+private fun CalmWifiWaves(color: Color) {
+    val clock = rememberClock()
+    val accent = Color(0xFF6C8CFF)
+    Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+        val t = clock.value
+        val u = 1.dp.toPx()
+        val cx = size.width / 2f
+        val oy = size.height * 0.88f
+        val rMax = min(size.width * 0.46f, oy * 0.98f)
+        val sway = 5f * sin(t / 3.1f * TWO_PI)
+
+        // расходящиеся кольца: неторопливо, с мягким появлением и затуханием
+        for (k in 0..3) {
+            val tt = ((t / 5.2f) + k / 4f) % 1f
+            val e = FastOutSlowInEasing.transform(tt)
+            val r = rMax * (0.18f + 0.82f * e)
+            val a = (1f - tt).pow(1.6f) * (tt * 6f).coerceAtMost(1f)
+            if (a > 0.01f) {
+                val col = colorLerp(color, accent, tt)
+                val tl = Offset(cx - r, oy - r)
+                val sz = Size(r * 2f, r * 2f)
+                val st = -145f + sway
+                drawArc(col.copy(alpha = 0.08f * a), st, 110f, false, tl, sz, style = Stroke(18f * u, cap = StrokeCap.Round))
+                drawArc(col.copy(alpha = 0.18f * a), st, 110f, false, tl, sz, style = Stroke(8f * u, cap = StrokeCap.Round))
+                drawArc(col.copy(alpha = 0.70f * a), st, 110f, false, tl, sz, style = Stroke(2f * u, cap = StrokeCap.Round))
+            }
+        }
+
+        // значок Wi-Fi: «бегущая» яркость от точки наружу
+        val radii = floatArrayOf(rMax * 0.20f, rMax * 0.36f, rMax * 0.52f)
+        for (i in radii.indices) {
+            val r = radii[i]
+            val pulse = (0.5f + 0.5f * sin(TWO_PI * (t / 2.4f - i * 0.22f))).pow(2f)
+            val a = 0.30f + 0.70f * pulse
+            val tl = Offset(cx - r, oy - r)
+            val sz = Size(r * 2f, r * 2f)
+            drawArc(color.copy(alpha = 0.15f * a), -140f, 100f, false, tl, sz, style = Stroke(12f * u, cap = StrokeCap.Round))
+            drawArc(colorLerp(color, Color.White, 0.25f * pulse).copy(alpha = a), -140f, 100f, false, tl, sz, style = Stroke(4f * u, cap = StrokeCap.Round))
+        }
+        val breathe = 0.5f + 0.5f * sin(t / 2.4f * TWO_PI)
+        drawCircle(
+            Brush.radialGradient(listOf(color.copy(alpha = 0.55f), Color.Transparent), center = Offset(cx, oy), radius = (18f + 8f * breathe) * u),
+            radius = (18f + 8f * breathe) * u,
+            center = Offset(cx, oy)
+        )
+        drawCircle(colorLerp(color, Color.White, 0.5f), radius = 4.5f * u, center = Offset(cx, oy))
+    }
+}
+
+// ============================================================================
+//  Общие элементы (используются также в GpsSonarScreen.kt и вложенных экранах)
 // ============================================================================
 
 internal fun lightenColor(c: Color, f: Float): Color = colorLerp(c, Color.White, f)
@@ -277,38 +401,52 @@ internal fun VolumeButton(
     }
 }
 
+// ============================================================================
+//  Роутер
+// ============================================================================
+
 /**
  * Объёмный роутер на Canvas. При scanning = true антенны плавно выдвигаются вверх,
- * слегка покачиваются и посылают широкие мягкие неоновые волны.
- * Волны идут циклом 2.8 с — как звук AudioEngine.softScan().
+ * слегка покачиваются и посылают широкие мягкие цветные волны.
+ *
+ * boost (0..1) — усиленный режим: устройство крупнее, волны шире, плотнее и быстрее.
+ * sizeScale — базовое увеличение устройства. color2 — второй цвет волн (по умолчанию = color).
+ * Для прежних вызовов (GpsSonarScreen) значения по умолчанию дают прежний вид.
  */
 @Composable
 internal fun RouterScanView(
     scanning: Boolean,
     modifier: Modifier = Modifier,
-    color: Color = ScanColor
+    color: Color = ScanColor,
+    color2: Color = Color.Unspecified,
+    boost: Float = 0f,
+    sizeScale: Float = 1f,
+    baseHeight: Dp = 230.dp
 ) {
     val ext by animateFloatAsState(
         targetValue = if (scanning) 1f else 0f,
         animationSpec = tween(1100, easing = FastOutSlowInEasing),
         label = "antennas"
     )
-    val inf = rememberInfiniteTransition(label = "router")
-    val wave by inf.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "wave"
-    )
-    val wig by inf.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "wiggle"
-    )
-    val blink by inf.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "leds"
-    )
-    Canvas(modifier = modifier.fillMaxWidth().height(230.dp)) {
-        drawRouter(ext, wave, wig, blink, color)
+    val clock = rememberClock()
+    val phase = rememberPhase((1f / 2.8f) * (1f + 0.65f * boost))
+    val c2 = if (color2 == Color.Unspecified) color else color2
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(baseHeight)
+            .graphicsLayer {
+                val s = sizeScale * (1f + 0.18f * boost)
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0.5f, 0.75f)
+            }
+    ) {
+        drawRouter(ext, phase.value, clock.value, boost, color, c2)
     }
 }
 
-private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Float, color: Color) {
+private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Float, color: Color, color2: Color) {
     val u = 1.dp.toPx()
     val w = size.width
     val h = size.height
@@ -319,24 +457,30 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
     val dy = h * 0.10f
     val fl = cx - fw / 2f - dx / 2f
     val ft = h * 0.70f
-    val twoPi = (2.0 * PI).toFloat()
+    val wig = (t / 1.9f) % 1f
+    val blink = (t / 1.2f) % 1f
+    val breath = 0.5f - 0.5f * cos(t / 4.0f * TWO_PI)
 
-    // --- широкие мягкие волны ---
+    // --- широкие мягкие волны (цвет меняется по мере расхождения) ---
     val ox = cx
     val oy = ft - dy / 2f
     val waveOn = ((ext - 0.35f) / 0.65f).coerceIn(0f, 1f)
     val rMax = min(w * 0.48f, oy * 0.96f)
+    val sweep = 120f + 60f * boost
+    val startAng = -90f - sweep / 2f
+    val aMul = 0.6f + 0.4f * boost
     if (waveOn > 0f) {
-        for (k in 0..2) {
-            val t = (wave + k / 3f) % 1f
-            val r = rMax * (0.22f + 0.78f * t)
-            val a = waveOn * (1f - t) * (1f - t) * (t * 7f).coerceAtMost(1f)
+        for (k in 0..4) {
+            val tt = (phase + k / 5f) % 1f
+            val r = rMax * (0.22f + 0.78f * tt)
+            val a = waveOn * aMul * (1f - tt) * (1f - tt) * (tt * 7f).coerceAtMost(1f)
             if (a > 0.01f) {
+                val col = colorLerp(color, color2, tt)
                 val tl = Offset(ox - r, oy - r)
                 val sz = Size(r * 2f, r * 2f)
-                drawArc(color.copy(alpha = 0.10f * a), -150f, 120f, false, tl, sz, style = Stroke(16f * u, cap = StrokeCap.Round))
-                drawArc(color.copy(alpha = 0.20f * a), -150f, 120f, false, tl, sz, style = Stroke(8f * u, cap = StrokeCap.Round))
-                drawArc(color.copy(alpha = 0.75f * a), -150f, 120f, false, tl, sz, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+                drawArc(col.copy(alpha = 0.10f * a), startAng, sweep, false, tl, sz, style = Stroke(16f * u, cap = StrokeCap.Round))
+                drawArc(col.copy(alpha = 0.20f * a), startAng, sweep, false, tl, sz, style = Stroke(8f * u, cap = StrokeCap.Round))
+                drawArc(col.copy(alpha = 0.75f * a), startAng, sweep, false, tl, sz, style = Stroke(2.2f * u, cap = StrokeCap.Round))
             }
         }
     }
@@ -344,7 +488,7 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
     // --- свечение под роутером ---
     drawOval(
         brush = Brush.radialGradient(
-            listOf(color.copy(alpha = 0.30f), Color.Transparent),
+            listOf(color.copy(alpha = 0.20f + 0.15f * ext), Color.Transparent),
             center = Offset(cx, ft + fh + dy * 0.2f),
             radius = fw * 0.75f
         ),
@@ -391,10 +535,10 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
     // кромки: блик сверху и неоновая подсветка снизу
     drawLine(Color.White.copy(alpha = 0.55f), Offset(fl, ft), Offset(fl + fw, ft), strokeWidth = 1.5f * u)
     drawLine(Color.White.copy(alpha = 0.30f), Offset(fl + dx, ft - dy), Offset(fl + fw + dx, ft - dy), strokeWidth = 1f * u)
-    drawLine(color.copy(alpha = 0.65f), Offset(fl, ft + fh), Offset(fl + fw, ft + fh), strokeWidth = 1.5f * u)
+    drawLine(color.copy(alpha = 0.35f + 0.30f * ext), Offset(fl, ft + fh), Offset(fl + fw, ft + fh), strokeWidth = 1.5f * u)
     drawLine(color.copy(alpha = 0.35f), Offset(fl + fw, ft), Offset(fl + fw, ft + fh), strokeWidth = 1f * u)
 
-    // светодиоды: при сканировании «бегут», иначе тускло горят
+    // светодиоды: при сканировании «бегут», во сне медленно «дышат»
     val ledY = ft + fh * 0.5f
     val ledCols = listOf(color, color, Color(0xFF00FF9D), Color(0xFFFFB300))
     for (i in 0..3) {
@@ -402,7 +546,9 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
         val b = if (ext > 0.5f) {
             val ph = ((blink * 4f - i) % 4f + 4f) % 4f
             (1f - (ph / 2f)).coerceIn(0.15f, 1f)
-        } else 0.22f
+        } else {
+            0.12f + 0.30f * breath
+        }
         drawCircle(
             Brush.radialGradient(listOf(ledCols[i].copy(alpha = 0.6f * b), Color.Transparent), center = Offset(lx, ledY), radius = 8f * u),
             radius = 8f * u,
@@ -435,7 +581,7 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
     for (i in 0..2) {
         val rx = fl + dx / 2f + fw * roots[i]
         val ry = ft - dy / 2f
-        val ang = baseAng[i] + sin(wig * twoPi + i * 1.7f) * 4f * ext
+        val ang = baseAng[i] + sin(wig * TWO_PI + i * 1.7f) * (4f + 3f * boost) * ext
         val len = h * lens[i] * ext
         // шарнир
         drawCircle(
@@ -463,7 +609,7 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
                 }
                 val tip = Offset(rx, ry - len)
                 drawCircle(
-                    Brush.radialGradient(listOf(color.copy(alpha = 0.9f * waveOn), Color.Transparent), center = tip, radius = 16f * u),
+                    Brush.radialGradient(listOf(colorLerp(color, color2, 0.5f).copy(alpha = 0.9f * waveOn), Color.Transparent), center = tip, radius = 16f * u),
                     radius = 16f * u,
                     center = tip
                 )
@@ -471,4 +617,491 @@ private fun DrawScope.drawRouter(ext: Float, wave: Float, wig: Float, blink: Flo
             }
         }
     }
+}
+
+// ============================================================================
+//  Сканер сети (для «кто в моей сети»): купол на платформе, орбиты, лучи, узлы
+// ============================================================================
+
+@Composable
+internal fun NetworkScannerView(
+    scanning: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = LanColor,
+    color2: Color = Color.Unspecified,
+    boost: Float = 0f,
+    sizeScale: Float = 1f,
+    baseHeight: Dp = 260.dp
+) {
+    val ext by animateFloatAsState(
+        targetValue = if (scanning) 1f else 0f,
+        animationSpec = tween(1100, easing = FastOutSlowInEasing),
+        label = "scannerWake"
+    )
+    val clock = rememberClock()
+    val phase = rememberPhase((1f / 2.6f) * (1f + 0.8f * boost))
+    val c2 = if (color2 == Color.Unspecified) color else color2
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(baseHeight)
+            .graphicsLayer {
+                val s = sizeScale * (1f + 0.18f * boost)
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0.5f, 0.75f)
+            }
+    ) {
+        drawScanner(ext, phase.value, clock.value, boost, color, c2)
+    }
+}
+
+private fun DrawScope.drawScanner(ext: Float, phase: Float, t: Float, boost: Float, color: Color, color2: Color) {
+    val u = 1.dp.toPx()
+    val w = size.width
+    val h = size.height
+    val cx = w / 2f
+    val pw = w * 0.46f
+    val ph = pw * 0.30f
+    val thk = h * 0.05f
+    val platformY = h * 0.70f
+    val cy = platformY + ph / 2f            // центр плоскости орбит
+    val squash = 0.30f
+    val breath = 0.5f - 0.5f * cos(t / 4.0f * TWO_PI)
+
+    // свечение под платформой
+    drawOval(
+        brush = Brush.radialGradient(
+            listOf(color.copy(alpha = 0.18f + 0.22f * ext), Color.Transparent),
+            center = Offset(cx, cy + thk),
+            radius = pw * 1.1f
+        ),
+        topLeft = Offset(cx - pw * 1.1f, cy - ph * 0.9f),
+        size = Size(pw * 2.2f, ph * 2.4f)
+    )
+
+    // --- расходящиеся кольца в плоскости платформы ---
+    if (ext > 0.01f) {
+        for (k in 0..3) {
+            val tt = (phase + k / 4f) % 1f
+            val rr = pw * (0.55f + (0.55f + 0.40f * boost) * tt)
+            val a = ext * (1f - tt).pow(1.5f) * (tt * 6f).coerceAtMost(1f) * (0.65f + 0.35f * boost)
+            if (a > 0.01f) {
+                val col = colorLerp(color, color2, tt)
+                val tl = Offset(cx - rr, cy - rr * squash)
+                val sz = Size(rr * 2f, rr * 2f * squash)
+                drawOval(col.copy(alpha = 0.10f * a), tl, sz, style = Stroke(12f * u))
+                drawOval(col.copy(alpha = 0.80f * a), tl, sz, style = Stroke(2f * u))
+            }
+        }
+        // вращающийся луч (в усиленном режиме — два, второй другого цвета)
+        val sweepR = pw * (0.95f + 0.30f * boost)
+        val pivot = Offset(cx, cy)
+        scale(1f, squash, pivot) {
+            rotate((t * (90f + 80f * boost)) % 360f, pivot) {
+                drawCircle(
+                    Brush.sweepGradient(
+                        0f to Color.Transparent,
+                        0.78f to Color.Transparent,
+                        1f to color.copy(alpha = 0.55f * ext),
+                        center = pivot
+                    ),
+                    sweepR,
+                    pivot
+                )
+            }
+            if (boost > 0.01f) {
+                rotate((t * (90f + 80f * boost) + 180f) % 360f, pivot) {
+                    drawCircle(
+                        Brush.sweepGradient(
+                            0f to Color.Transparent,
+                            0.80f to Color.Transparent,
+                            1f to color2.copy(alpha = 0.50f * ext * boost),
+                            center = pivot
+                        ),
+                        sweepR,
+                        pivot
+                    )
+                }
+            }
+        }
+    }
+
+    // --- платформа ---
+    val steelTop = Brush.verticalGradient(listOf(Color(0xFF5A748C), Color(0xFF22344A)), startY = platformY, endY = platformY + ph)
+    drawOval(Color(0xFF070D14), Offset(cx - pw / 2f, platformY + thk), Size(pw, ph))
+    drawRect(
+        Brush.horizontalGradient(listOf(Color(0xFF0A121C), Color(0xFF2B4058), Color(0xFF0A121C)), startX = cx - pw / 2f, endX = cx + pw / 2f),
+        Offset(cx - pw / 2f, cy),
+        Size(pw, thk)
+    )
+    drawOval(steelTop, Offset(cx - pw / 2f, platformY), Size(pw, ph))
+    drawOval(
+        color.copy(alpha = 0.35f + 0.45f * ext),
+        Offset(cx - pw / 2f, platformY),
+        Size(pw, ph),
+        style = Stroke(1.5f * u)
+    )
+    drawOval(
+        Color.Black.copy(alpha = 0.35f),
+        Offset(cx - pw * 0.32f, platformY + ph * 0.18f),
+        Size(pw * 0.64f, ph * 0.64f)
+    )
+
+    // --- купол ---
+    val dr = pw * 0.30f
+    val dcx = cx
+    val dcy = cy - dr * 0.80f
+    val corePulse = if (ext > 0.5f) 0.55f + 0.45f * (0.5f + 0.5f * sin(t * 5f)) else 0.10f + 0.22f * breath
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Color(0xFF8FAAC4), Color(0xFF2A3E55), Color(0xFF0B1420)),
+            center = Offset(dcx - dr * 0.35f, dcy - dr * 0.40f),
+            radius = dr * 1.35f
+        ),
+        dr,
+        Offset(dcx, dcy)
+    )
+    // ядро внутри стекла
+    drawCircle(
+        Brush.radialGradient(
+            listOf(colorLerp(color, Color.White, 0.4f).copy(alpha = corePulse), color.copy(alpha = corePulse * 0.4f), Color.Transparent),
+            center = Offset(dcx, dcy),
+            radius = dr * 0.95f
+        ),
+        dr * 0.95f,
+        Offset(dcx, dcy)
+    )
+    // экватор и блик
+    drawOval(
+        Color.White.copy(alpha = 0.18f),
+        Offset(dcx - dr, dcy - dr * 0.22f),
+        Size(dr * 2f, dr * 0.44f),
+        style = Stroke(1.2f * u)
+    )
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Color.White.copy(alpha = 0.35f), Color.Transparent),
+            center = Offset(dcx - dr * 0.4f, dcy - dr * 0.5f),
+            radius = dr * 0.5f
+        ),
+        dr * 0.5f,
+        Offset(dcx - dr * 0.4f, dcy - dr * 0.5f)
+    )
+    drawCircle(color.copy(alpha = 0.45f + 0.40f * ext), dr, Offset(dcx, dcy), style = Stroke(1.4f * u))
+
+    // --- узлы сети, вращающиеся вокруг (в усиленном режиме их больше) ---
+    if (ext > 0.01f) {
+        val nodes = 12
+        for (i in 0 until nodes) {
+            val vis = if (i < 8) 1f else boost
+            if (vis <= 0.01f) continue
+            val ang = i * TWO_PI / nodes + t * (0.55f + 0.45f * boost) * (if (i % 2 == 0) 1f else -0.7f)
+            val rad = pw * (0.72f + 0.38f * ((i * 37) % 10) / 10f)
+            val nx = cx + cos(ang) * rad
+            val ny = cy + sin(ang) * rad * squash
+            val twinkle = 0.5f + 0.5f * sin(t * 3f + i)
+            val a = ext * vis * (0.40f + 0.60f * twinkle)
+            val col = colorLerp(color, color2, (i % 4) / 3f)
+            // нить к куполу
+            drawLine(col.copy(alpha = 0.16f * a), Offset(nx, ny), Offset(dcx, dcy + dr * 0.4f), strokeWidth = 1f * u)
+            drawCircle(
+                Brush.radialGradient(listOf(col.copy(alpha = 0.7f * a), Color.Transparent), center = Offset(nx, ny), radius = 11f * u),
+                11f * u,
+                Offset(nx, ny)
+            )
+            drawCircle(colorLerp(col, Color.White, 0.5f).copy(alpha = a), 2.6f * u, Offset(nx, ny))
+        }
+    }
+}
+
+// ============================================================================
+//  «zzz» над спящим устройством
+// ============================================================================
+
+@Composable
+private fun ZzzOverlay(visible: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val clock = rememberClock()
+    val vis by animateFloatAsState(if (visible) 1f else 0f, tween(500), label = "zzzVis")
+    if (vis <= 0.01f) return
+    val letters = listOf("z" to 18, "Z" to 24, "Z" to 30)
+    Box(modifier.size(120.dp, 130.dp)) {
+        letters.forEachIndexed { i, (ch, sz) ->
+            Text(
+                text = ch,
+                color = colorLerp(color, Color.White, 0.35f),
+                fontSize = sz.sp,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(shadow = Shadow(color.copy(alpha = 0.85f), blurRadius = 16f)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .graphicsLayer {
+                        val p = (clock.value / 3.6f + i * 0.30f) % 1f
+                        val fade = sin(PI.toFloat() * p).coerceAtLeast(0f).pow(1.2f)
+                        alpha = fade * 0.95f * vis
+                        translationX = p * 56.dp.toPx() + sin(p * TWO_PI * 1.5f + i) * 5.dp.toPx()
+                        translationY = -p * 86.dp.toPx()
+                        val sc = 0.65f + 0.55f * p
+                        scaleX = sc
+                        scaleY = sc
+                    }
+            )
+        }
+    }
+}
+
+// ============================================================================
+//  Общий сценарий вложенных экранов: сон → пробуждение и 3 с сканирования → окно → усиленный проход
+// ============================================================================
+
+private enum class Stage { SLEEP, SCAN, DONE }
+
+@Composable
+private fun <T> SleepScanScreen(
+    title: String,
+    startText: String,
+    rescanText: String,
+    dialogTitle: String,
+    emptyText: String,
+    accent: Color,
+    accent2: Color,
+    boostColor: Color,
+    boostColor2: Color,
+    onBack: () -> Unit,
+    loader: suspend (Context, Boolean) -> List<T>,
+    playFirst: () -> Unit,
+    playSecond: () -> Unit,
+    device: @Composable (scanning: Boolean, boost: Float, color: Color, color2: Color) -> Unit,
+    row: @Composable (T) -> Unit
+) {
+    val context = LocalContext.current
+    var stage by remember { mutableStateOf(Stage.SLEEP) }
+    var token by remember { mutableStateOf(0) }       // 0 — не запускали; 1 — первый проход; 2+ — усиленный
+    var results by remember { mutableStateOf<List<T>>(emptyList()) }
+
+    val boosted = token >= 2 && stage != Stage.SLEEP
+    val boost by animateFloatAsState(if (boosted) 1f else 0f, tween(700, easing = FastOutSlowInEasing), label = "boost")
+    val c1 by animateColorAsState(if (boosted) boostColor else accent, tween(700), label = "c1")
+    val c2 by animateColorAsState(if (boosted) boostColor2 else accent2, tween(700), label = "c2")
+
+    // спокойный звук сна, пока устройство спит (трек начинается и кончается в нуле — стыкуется без щелчка)
+    LaunchedEffect(stage) {
+        if (stage == Stage.SLEEP) {
+            while (true) {
+                AudioEngine.playSleepAmbient()
+                delay(SLEEP_LOOP_MS)
+            }
+        }
+    }
+
+    // ровно 3 секунды анимации, затем окно с результатами
+    LaunchedEffect(token) {
+        if (token == 0) return@LaunchedEffect
+        stage = Stage.SCAN
+        if (token == 1) playFirst() else playSecond()
+        val job = async(Dispatchers.IO) { runCatching { loader(context, token >= 2) }.getOrDefault(emptyList()) }
+        delay(SCAN_MS)
+        results = withTimeoutOrNull(2500L) { job.await() } ?: emptyList()
+        stage = Stage.DONE
+    }
+
+    ScreenScaffold(title = title, onBack = onBack, accent = accent) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.TopCenter) {
+                device(stage != Stage.SLEEP, boost, c1, c2)
+                Row(Modifier.fillMaxSize().padding(top = 36.dp)) {
+                    Spacer(Modifier.weight(0.60f))
+                    Box(Modifier.weight(0.40f)) {
+                        ZzzOverlay(stage == Stage.SLEEP, accent)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = if (stage == Stage.SCAN) "сканирую…" else if (stage == Stage.SLEEP) "устройство спит" else "готово",
+                style = CaptionStyle.copy(fontSize = 14.sp),
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(14.dp))
+            VolumeButton(
+                text = startText,
+                color = accent,
+                enabled = stage == Stage.SLEEP
+            ) {
+                token = 1
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (stage == Stage.DONE) {
+        Dialog(
+            onDismissRequest = {
+                stage = Stage.SLEEP
+                token = 0
+            },
+            properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+        ) {
+            val shape = RoundedCornerShape(18.dp)
+            // единая плотная тёмная подкладка для заголовка и списка
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .clip(shape)
+                    .background(Color(0xFF060D14).copy(alpha = 0.92f), shape)
+                    .border(1.dp, c1.copy(alpha = 0.6f), shape)
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = dialogTitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = BodyStyle.copy(color = c1, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                )
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (results.isEmpty()) {
+                        Text(text = emptyText, style = CaptionStyle.copy(fontSize = 14.sp))
+                    } else {
+                        results.forEach { row(it) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                // компактная объёмная кнопка — не на всю ширину
+                VolumeButton(text = rescanText, color = if (boosted) accent else boostColor) {
+                    token += 1
+                    stage = Stage.SCAN
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+//  Подэкран «сканировать сети WiFi»
+// ============================================================================
+
+/**
+ * @param loadNetworks загрузчик сетей: (контекст, усиленный ли проход) → список найденных сетей.
+ *        Подключите сюда ваш сканер из WifiTools.
+ */
+@Composable
+fun WifiScanScreen(
+    onBack: () -> Unit,
+    loadNetworks: suspend (Context, Boolean) -> List<FoundNetwork>
+) {
+    SleepScanScreen<FoundNetwork>(
+        title = "сканировать сети WiFi",
+        startText = "начать сканировать сети WiFi",
+        rescanText = "сканировать ещё раз",
+        dialogTitle = "найдено сетей",
+        emptyText = "Сети не найдены. Проверьте, что Wi-Fi и геолокация включены.",
+        accent = ScanColor,
+        accent2 = Color(0xFF7C4DFF),
+        boostColor = Color(0xFFFF4DDE),
+        boostColor2 = Color(0xFFFFB300),
+        onBack = onBack,
+        loader = loadNetworks,
+        playFirst = { AudioEngine.playWifiScan1() },
+        playSecond = { AudioEngine.playWifiScan2() },
+        device = { scanning, boost, c1, c2 ->
+            RouterScanView(
+                scanning = scanning,
+                color = c1,
+                color2 = c2,
+                boost = boost,
+                sizeScale = 1.12f,
+                baseHeight = 290.dp
+            )
+        },
+        row = { n ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = n.ssid.ifBlank { "скрытая сеть" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = BodyStyle.copy(color = Color.White, fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(text = "${n.band} · ${n.security}", style = CaptionStyle.copy(fontSize = 12.sp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${n.rssi} dBm",
+                    style = BodyStyle.copy(color = signalColor(n.rssi), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                )
+                Spacer(Modifier.width(8.dp))
+                SignalBars(n.rssi)
+            }
+        }
+    )
+}
+
+// ============================================================================
+//  Подэкран «кто в моей сети»
+// ============================================================================
+
+/**
+ * @param loadDevices загрузчик устройств: (контекст, усиленный ли проход) → список устройств сети.
+ *        Подключите сюда ваш сканер локальной сети.
+ */
+@Composable
+fun LanScanScreen(
+    onBack: () -> Unit,
+    loadDevices: suspend (Context, Boolean) -> List<FoundDevice>
+) {
+    SleepScanScreen<FoundDevice>(
+        title = "кто в моей сети",
+        startText = "сканировать нашу сеть",
+        rescanText = "дополнительный поиск",
+        dialogTitle = "найдено устройств",
+        emptyText = "Устройства не найдены.",
+        accent = LanColor,
+        accent2 = Color(0xFF00B8FF),
+        boostColor = Color(0xFFFFB300),
+        boostColor2 = Color(0xFFFF4D6D),
+        onBack = onBack,
+        loader = loadDevices,
+        playFirst = { AudioEngine.playLanScan1() },
+        playSecond = { AudioEngine.playLanScan2() },
+        device = { scanning, boost, c1, c2 ->
+            NetworkScannerView(
+                scanning = scanning,
+                color = c1,
+                color2 = c2,
+                boost = boost,
+                sizeScale = 1.12f,
+                baseHeight = 290.dp
+            )
+        },
+        row = { d ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = d.name?.takeIf { it.isNotBlank() } ?: "неизвестное устройство",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = BodyStyle.copy(color = Color.White, fontWeight = FontWeight.SemiBold)
+                    )
+                    d.mac?.let { Text(text = it, style = CaptionStyle.copy(fontSize = 12.sp)) }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = d.ip,
+                    style = BodyStyle.copy(color = LanColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+    )
 }
