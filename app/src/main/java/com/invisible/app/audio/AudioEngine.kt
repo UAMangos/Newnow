@@ -31,6 +31,10 @@ object AudioEngine {
 
     @Volatile
     var enabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value) stopHomeMusic() // «Звук: ВЫКЛ» сразу гасит фоновую музыку
+        }
 
     /** Пиковая громкость сердцебиения: ещё тише прежних 0.63, чтобы микродинамик не хрипел. */
     private const val HEART_LEVEL = 0.42
@@ -71,11 +75,15 @@ object AudioEngine {
     private fun pcmGps2() = cachedStereo("gpsx2", 0.58) { genGpsExchange2() }
     private fun pcmSotaRx() = cached("sotarx", 0.50) { genSotaReceive() }
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.34) { genWeather(kind) }
+    private fun pcmJoke() = cached("joke", 0.55) { genJokeButton() }
+    private fun pcmHomeMusic() = cached("homemusic", HOME_MUSIC_LEVEL) { genHomeMusic() }
 
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
         Thread {
             try {
+                // синтез идёт в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
+                Thread.currentThread().priority = Thread.MIN_PRIORITY
                 cached("click") { genClick() }
                 cached("back") { genBack() }
                 cachedStereo("sonar", 0.80) { genSonarStereo() }
@@ -96,6 +104,8 @@ object AudioEngine {
                 pcmGps1()
                 pcmGps2()
                 pcmSotaRx()
+                pcmJoke()
+                pcmHomeMusic()
             } catch (_: Exception) {
             }
         }.start()
@@ -229,6 +239,90 @@ object AudioEngine {
     /** Получение сигнала SOTA: мягкий округлый радиоимпульс. */
     fun playSotaReceive() {
         if (enabled) play(pcmSotaRx())
+    }
+
+    /** Кнопка «нажми» (шутки на экране «Погода»): мягкий мелодичный перелив вверх, без резких звуков. */
+    fun playJokeButton() {
+        if (enabled) play(pcmJoke())
+    }
+
+    // ------------------------------------------------------- музыка главного экрана
+
+    private const val HOME_MUSIC_LEVEL = 0.30
+    private const val HOME_BEAT_SEC = 0.8                 // 75 ударов в минуту
+    private const val HOME_LOOP_SEC = 12.8                // 4 такта по 4 доли
+    private const val HOME_TAIL_SEC = 4.2                 // хвост последних нот сворачивается в начало петли
+
+    private val homeLock = Any()
+    private var homeTrack: AudioTrack? = null
+    private var homeActive = false
+    private var homeGen = 0
+
+    /**
+     * Тихая спокойная ритмичная музыка главного экрана: бесшовная петля 12.8 с, мягкий пульс на каждую долю,
+     * тёплый пэд, редкие приглушённые «капли»; весь звук пропущен через Lowpass 500 Гц.
+     * Повторный вызов, пока музыка уже играет, ничего не делает. Громкость нарастает плавно (~2.4 с).
+     */
+    fun playHomeMusic() {
+        if (!enabled) return
+        val gen = synchronized(homeLock) {
+            if (homeActive) -1 else {
+                homeGen++
+                homeActive = true
+                homeGen
+            }
+        }
+        if (gen < 0) return
+        Thread {
+            var track: AudioTrack? = null
+            try {
+                val samples = pcmHomeMusic()
+                val tr = buildTrack(samples, false)
+                track = tr
+                tr.write(samples, 0, samples.size)
+                tr.setLoopPoints(0, samples.size, -1)
+                tr.setVolume(0f)
+                val ok = synchronized(homeLock) {
+                    if (gen == homeGen) {
+                        homeTrack = tr
+                        true
+                    } else false
+                }
+                if (!ok) {
+                    runCatching { tr.release() }
+                    return@Thread
+                }
+                tr.play()
+                val steps = 60
+                for (s in 1..steps) {
+                    val alive = synchronized(homeLock) { gen == homeGen }
+                    if (!alive) break
+                    val g = (0.5 * (1.0 - cos(PI * s.toDouble() / steps))).toFloat()
+                    runCatching { tr.setVolume(g) }
+                    Thread.sleep(40L)
+                }
+            } catch (_: Exception) {
+                runCatching { track?.release() }
+                synchronized(homeLock) {
+                    if (gen == homeGen) {
+                        homeActive = false
+                        if (homeTrack === track) homeTrack = null
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Плавно (≈0.9 с) гасит и освобождает музыку главного экрана. Безопасно вызывать сколько угодно раз. */
+    fun stopHomeMusic() {
+        val tr = synchronized(homeLock) {
+            homeGen++
+            homeActive = false
+            val t = homeTrack
+            homeTrack = null
+            t
+        }
+        if (tr != null) fadeAndRelease(tr, 900L)
     }
 
     // ------------------------------------------------------------------ погода
@@ -504,22 +598,27 @@ object AudioEngine {
     }
 
     /**
-     * Нежное сердцебиение для микродинамика: «туп» 185→150 Гц и «тук» 165→132 Гц с тихими
-     * гармониками 225-240 Гц. Весь тон лежит в 130-240 Гц, огибающая плавная (атака 28 мс),
-     * насыщения нет (никаких жёстких гармоник). Highpass 110 Гц стоит до и после реверберации,
-     * сверху мягкий срез ~620 Гц: звук получается тёплым и бархатным.
+     * Нежное сердцебиение, переделано с нуля: чистые синусы только в диапазоне 146-280 Гц.
+     *  «туп»: 168 → 148 Гц + тихий тон 252 → 240 Гц;  «тук»: 196 → 170 Гц + тихий тон 276 → 262 Гц.
+     * Атака 60 мс (sin², без щелчка), мягкое затухание, каждый тон продублирован с лёгкой расстройкой
+     * (+0.6%) для бархатной «тёплой» плотности. Всё, что ниже 130 Гц, срезано до и после реверберации
+     * (24 дБ/окт), всё выше ~300 Гц мягко приглушено: никаких хрипов, низкого гула и острых гармоник.
      */
     private fun genHeartbeat(): DoubleArray {
-        val buf = DoubleArray((1.1 * SR).toInt())
-        addVelvetThump(buf, 0.00, 185.0, 150.0, 0.40, 1.00, 8.5)      // «туп»
-        addVelvetThump(buf, 0.00, 240.0, 225.0, 0.34, 0.30, 11.0)     // гармоника
-        addVelvetThump(buf, 0.30, 165.0, 132.0, 0.40, 0.82, 9.0)      // «тук»
-        addVelvetThump(buf, 0.30, 235.0, 222.0, 0.34, 0.26, 11.5)     // гармоника
-        highpass(buf, 110.0, 2)
-        val r = reverb(buf, 0.20, 0.6, 0.68)
-        highpass(r, 110.0, 2)
-        softLowpass(r, 620.0, 2)
-        fadeEnd(r, 0.12)
+        val buf = DoubleArray((1.2 * SR).toInt())
+        // «туп»
+        addVelvetThump(buf, 0.00, 168.0, 148.0, 0.50, 1.00, 6.5, 0.060)
+        addVelvetThump(buf, 0.00, 168.0 * 1.006, 148.0 * 1.006, 0.50, 0.45, 6.5, 0.060)
+        addVelvetThump(buf, 0.00, 252.0, 240.0, 0.40, 0.20, 8.5, 0.060)
+        // «тук»
+        addVelvetThump(buf, 0.30, 196.0, 170.0, 0.50, 0.80, 7.0, 0.060)
+        addVelvetThump(buf, 0.30, 196.0 * 1.006, 170.0 * 1.006, 0.50, 0.36, 7.0, 0.060)
+        addVelvetThump(buf, 0.30, 276.0, 262.0, 0.40, 0.16, 9.0, 0.060)
+        highpass(buf, 130.0, 2)
+        val r = reverb(buf, 0.16, 0.55, 0.66)
+        highpass(r, 130.0, 2)
+        softLowpass(r, 300.0, 2)
+        fadeEnd(r, 0.15)
         return r
     }
 
@@ -1198,6 +1297,116 @@ object AudioEngine {
         val r = reverb(buf, 0.45, 0.9, 0.76)
         finishSoft(r, 115.0, 1700.0, 2, 0.30)
         return r
+    }
+
+    /**
+     * Кнопка «нажми»: четыре мягкие «капли» арпеджио Cmaj7 вверх (C5 E5 G5 B5) на тёплой подложке C4,
+     * лёгкий стеклянный обертон, реверберация. Всё ниже ~2.4 кГц, без резких атак.
+     */
+    private fun genJokeButton(): DoubleArray {
+        val buf = DoubleArray((1.5 * SR).toInt())
+        val notes = doubleArrayOf(523.25, 659.25, 783.99, 987.77)
+        for (k in notes.indices) {
+            addPluck(buf, 0.07 * k, notes[k], 1.0, 0.30 - 0.03 * k, 5.0, 0.06)
+        }
+        addVelvet(buf, 0.00, 261.63, 1.1, 0.10, 0.03, 0.15, 0.40, 0.60, 0.0)
+        val r = reverb(buf, 0.36, 0.9, 0.76)
+        highpass(r, 140.0, 2)
+        softLowpass(r, 2400.0, 2)
+        fadeEnd(r, 0.25)
+        return r
+    }
+
+    /**
+     * Музыка главного экрана (петля 12.8 с, 75 BPM, 4 такта: Cmaj9 → Am7 → Fmaj7 → G6).
+     *  - пульс: мягкий «толчок» корня аккорда на каждую долю (акценты 1 > 3 > 2 = 4), нижняя нота ~125 Гц;
+     *  - тёплый пэд из чистых синусов, «дышит» в такт пульса (мягкая sidechain-пульсация);
+     *  - редкие приглушённые «капли» арпеджио и едва слышный шелест на слабых долях;
+     *  - реверберация, Highpass 118 Гц и Lowpass 500 Гц (3 каскада): никаких резких высоких нот.
+     * Петля бесшовная: хвосты нот свёрнуты в начало, а фильтры прогнаны на двух повторах петли.
+     */
+    private fun genHomeMusic(): DoubleArray {
+        val bar = HOME_BEAT_SEC * 4.0
+        val loopN = (HOME_LOOP_SEC * SR).toInt()
+        val tailN = (HOME_TAIL_SEC * SR).toInt()
+        val buf = DoubleArray(loopN + tailN)
+        val pad = DoubleArray(loopN + tailN)
+
+        val roots = doubleArrayOf(130.81, 164.81, 174.61, 196.00)
+        val padNotes = arrayOf(
+            doubleArrayOf(196.00, 261.63, 293.66, 329.63),
+            doubleArrayOf(196.00, 220.00, 261.63, 329.63),
+            doubleArrayOf(220.00, 261.63, 329.63, 349.23),
+            doubleArrayOf(196.00, 246.94, 293.66, 329.63)
+        )
+        val arpNotes = arrayOf(
+            doubleArrayOf(261.63, 329.63, 392.00),
+            doubleArrayOf(220.00, 261.63, 329.63),
+            doubleArrayOf(220.00, 261.63, 349.23),
+            doubleArrayOf(246.94, 293.66, 392.00)
+        )
+
+        // пэд: по такту на аккорд, соседние «вдохи» перекрываются
+        for (b in 0 until 4) {
+            for (f in padNotes[b]) addSwell(pad, b * bar, bar + 0.9, f, 0.05)
+        }
+        // пульсация пэда в такт доле (после удара чуть приседает и возвращается)
+        for (i in pad.indices) {
+            val bp = ((i.toDouble() / SR) % HOME_BEAT_SEC) / HOME_BEAT_SEC
+            pad[i] *= 1.0 - 0.30 * exp(-bp * 5.5)
+        }
+        for (i in buf.indices) buf[i] += pad[i]
+
+        // пульс на каждую долю
+        val accent = doubleArrayOf(0.90, 0.42, 0.68, 0.42)
+        for (beatIdx in 0 until 16) {
+            val t0 = beatIdx * HOME_BEAT_SEC
+            val root = roots[beatIdx / 4]
+            val v = accent[beatIdx % 4]
+            addVelvetThump(buf, t0, root, root * 0.96, 0.62, 0.52 * v, 5.5, 0.040)
+            addVelvetThump(buf, t0, root * 2.0, root * 1.94, 0.45, 0.12 * v, 7.0, 0.040)
+        }
+
+        // приглушённое арпеджио на восьмых (с паузами) и тихий шелест на слабых восьмых
+        val stepVol = doubleArrayOf(0.50, 0.0, 0.35, 0.30, 0.45, 0.0, 0.30, 0.25)
+        val stepNote = intArrayOf(0, 1, 2, 1, 2, 1, 0, 1)
+        val rnd = Random(7)
+        for (b in 0 until 4) {
+            for (k in 0 until 8) {
+                val t = b * bar + k * (HOME_BEAT_SEC / 2.0)
+                if (stepVol[k] > 0.0) {
+                    addPluck(buf, t, arpNotes[b][stepNote[k]], 1.1, stepVol[k] * 0.085, 4.5, 0.0)
+                }
+                if (k % 2 == 1) {
+                    val start = (t * SR).toInt()
+                    val n = (0.06 * SR).toInt()
+                    for (i in 0 until n) {
+                        val idx = start + i
+                        if (idx >= buf.size) break
+                        val env = sin(0.5 * PI * min(1.0, i / (0.008 * SR))).let { it * it } * exp(-i / (0.018 * SR))
+                        buf[idx] += 0.025 * env * (rnd.nextDouble() * 2.0 - 1.0)
+                    }
+                }
+            }
+        }
+
+        // сворачиваем хвост в начало: петля становится периодической
+        val loop = DoubleArray(loopN)
+        for (i in 0 until loopN) loop[i] = buf[i]
+        for (i in 0 until tailN) if (i < loopN) loop[i] += buf[loopN + i]
+
+        // фильтры и реверберация на двух повторах; берём второй (установившееся состояние)
+        val twice = DoubleArray(loopN * 2)
+        for (i in 0 until loopN) {
+            twice[i] = loop[i]
+            twice[loopN + i] = loop[i]
+        }
+        val r = reverb(twice, 0.30, 1.0, 0.78)
+        highpass(r, 118.0, 2)
+        softLowpass(r, 500.0, 3)
+        val out = DoubleArray(loopN)
+        for (i in 0 until loopN) out[i] = r[loopN + i]
+        return out
     }
 
     // ------------------------------------------------- погодные фоны (петли 12 с)
