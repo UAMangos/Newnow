@@ -8,14 +8,21 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.sin
-import kotlin.math.tanh
+import kotlin.random.Random
 
 /**
  * Все звуки синтезируются программно (без аудиофайлов):
  * мягкие синусоиды с ADSR, затухающие обертоны и реверберация.
+ *
+ * Правила для всех новых звуков (микродинамик телефона):
+ *  - ниже ~115 Гц ничего нет (highpass), самые низкие ноты начинаются от 160 Гц;
+ *  - выше ~2.4 кГц ничего нет (lowpass), поэтому нет писка;
+ *  - у каждого звука плавные атака и затухание, на конце буфера косинусный fade-out (без щелчков).
  */
 object AudioEngine {
 
@@ -25,8 +32,12 @@ object AudioEngine {
     @Volatile
     var enabled: Boolean = true
 
-    /** Пиковая громкость сердцебиения: на ~28% ниже прежних 0.88, чтобы динамик не хрипел. */
-    private const val HEART_LEVEL = 0.63
+    /** Пиковая громкость сердцебиения: ещё тише прежних 0.63, чтобы микродинамик не хрипел. */
+    private const val HEART_LEVEL = 0.42
+
+    /** Длина бесшовной петли погодных звуков и длина кроссфейда на стыке. */
+    private const val LOOP_SEC = 12.0
+    private const val LOOP_FADE = 1.5
 
     /** Активные дорожки заставки: только их глушит плавный fade-out при выходе на главный экран. */
     private val splashTracks = ArrayList<AudioTrack>()
@@ -50,6 +61,17 @@ object AudioEngine {
             }
         }
 
+    // Единые точки доступа к кэшу (warmUp и воспроизведение используют один и тот же уровень).
+    private fun pcmSleep() = cached("sleep", 0.38) { genSleepAmbient() }
+    private fun pcmWifi1() = cached("wifi1", 0.50) { genWifiScan1() }
+    private fun pcmWifi2() = cached("wifi2", 0.55) { genWifiScan2() }
+    private fun pcmLan1() = cachedStereo("lan1", 0.50) { genLanScan1() }
+    private fun pcmLan2() = cachedStereo("lan2", 0.52) { genLanScan2() }
+    private fun pcmGps1() = cachedStereo("gpsx1", 0.55) { genGpsExchange1() }
+    private fun pcmGps2() = cachedStereo("gpsx2", 0.58) { genGpsExchange2() }
+    private fun pcmSotaRx() = cached("sotarx", 0.50) { genSotaReceive() }
+    private fun pcmWeather(kind: String) = cached("weather_$kind", 0.34) { genWeather(kind) }
+
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
         Thread {
@@ -65,6 +87,15 @@ object AudioEngine {
                 cached("share", 0.60) { genShareChime() }
                 cached("sota", 0.55) { genSotaPulse() }
                 for (k in TILE_CHORDS.indices) cached("tile$k", 0.50) { genTile(k) }
+                // новые звуки
+                pcmSleep()
+                pcmWifi1()
+                pcmWifi2()
+                pcmLan1()
+                pcmLan2()
+                pcmGps1()
+                pcmGps2()
+                pcmSotaRx()
             } catch (_: Exception) {
             }
         }.start()
@@ -114,7 +145,11 @@ object AudioEngine {
         if (enabled) play(cached("sota", 0.55) { genSotaPulse() })
     }
 
-    /** Тёплый удар сердца (два удара, 110-220 Гц): помечен как звук заставки для fade-out. */
+    /**
+     * Нежное сердцебиение для динамика телефона: два удара, тон только в диапазоне 130-240 Гц,
+     * всё ниже 110 Гц вырезано, плавная атака, тихий пик (HEART_LEVEL).
+     * Помечено как звук заставки для fade-out.
+     */
     fun heartbeat() {
         if (enabled) play(cached("heart", HEART_LEVEL) { genHeartbeat() }, splash = true)
     }
@@ -151,6 +186,163 @@ object AudioEngine {
         if (enabled) play(cachedStereo("icq") { genIcqStereo() }, true)
     }
 
+    // ------------------------------------------------------- новые публичные звуки
+
+    /**
+     * Спящее устройство (роутер спит): два медленных «вдоха-выдоха» тёплого эмбиента, ~8 с.
+     * Начало и конец в нуле, поэтому повторные вызовы подряд стыкуются без щелчка.
+     */
+    fun playSleepAmbient() {
+        if (enabled) play(pcmSleep())
+    }
+
+    /** Пробуждение и первичное сканирование Wi-Fi: три мягких воздушных импульса в среднем регистре. */
+    fun playWifiScan1() {
+        if (enabled) play(pcmWifi1())
+    }
+
+    /** Повторное усиленное сканирование Wi-Fi: глубокий тёплый гармонический перелив. */
+    fun playWifiScan2() {
+        if (enabled) play(pcmWifi2())
+    }
+
+    /** «Кто в моей сети», первый поиск: мягкие цифровые переливы-«капельки» в стерео. */
+    fun playLanScan1() {
+        if (enabled) play(pcmLan1(), true)
+    }
+
+    /** «Кто в моей сети», дополнительный поиск: быстрый зигзаг в другой тональности + тёплая подложка. */
+    fun playLanScan2() {
+        if (enabled) play(pcmLan2(), true)
+    }
+
+    /** GPS: первичный обмен сигналами, ровно 4 секунды (космический стерео-перелив). */
+    fun playGpsExchange1() {
+        if (enabled) play(pcmGps1(), true)
+    }
+
+    /** GPS: усиленный обмен сигналами, ровно 5 секунд (глубже, с пинг-понг эхом). */
+    fun playGpsExchange2() {
+        if (enabled) play(pcmGps2(), true)
+    }
+
+    /** Получение сигнала SOTA: мягкий округлый радиоимпульс. */
+    fun playSotaReceive() {
+        if (enabled) play(pcmSotaRx())
+    }
+
+    // ------------------------------------------------------------------ погода
+
+    private val weatherLock = Any()
+    private var weatherTrack: AudioTrack? = null
+    private var weatherKind: String? = null
+    private var weatherGen = 0
+
+    /**
+     * Бесшовный погодный фон (петля) с плавным нарастанием. [type] можно передавать как угодно:
+     * "rain" / "drizzle" / "thunderstorm" / "дождь" -> тихий дождь и капли;
+     * "wind" / "clouds" / "fog" / "ветер" / "облачно" -> лёгкий ветер;
+     * "snow" / "снег" -> тихая позёмка, хруст и стеклянный звон;
+     * всё остальное ("clear", "sun", "ясно"...) -> спокойный солнечный эмбиент.
+     * Повторный вызов с тем же типом ничего не перезапускает; с другим типом — плавная смена.
+     */
+    fun playWeatherSound(type: String) {
+        if (!enabled) return
+        val kind = weatherKindOf(type)
+        val gen = synchronized(weatherLock) {
+            if (weatherKind == kind) -1 else {
+                weatherGen++
+                weatherKind = kind
+                weatherGen
+            }
+        }
+        if (gen < 0) return
+        Thread {
+            var track: AudioTrack? = null
+            try {
+                val samples = pcmWeather(kind)
+                val tr = buildTrack(samples, false)
+                track = tr
+                tr.write(samples, 0, samples.size)
+                tr.setLoopPoints(0, samples.size, -1)
+                tr.setVolume(0f)
+                var old: AudioTrack? = null
+                val ok = synchronized(weatherLock) {
+                    if (gen == weatherGen) {
+                        old = weatherTrack
+                        weatherTrack = tr
+                        true
+                    } else false
+                }
+                if (!ok) {
+                    runCatching { tr.release() }
+                    return@Thread
+                }
+                old?.let { fadeAndRelease(it, 700L) }
+                tr.play()
+                val steps = 50
+                for (s in 1..steps) {
+                    val alive = synchronized(weatherLock) { gen == weatherGen }
+                    if (!alive) break
+                    val g = (0.5 * (1.0 - cos(PI * s.toDouble() / steps))).toFloat()
+                    runCatching { tr.setVolume(g) }
+                    Thread.sleep(30L)
+                }
+            } catch (_: Exception) {
+                runCatching { track?.release() }
+                synchronized(weatherLock) {
+                    if (gen == weatherGen) {
+                        weatherKind = null
+                        if (weatherTrack === track) weatherTrack = null
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Плавно (≈0.8 с) гасит и освобождает погодный фон. Безопасно вызывать сколько угодно раз. */
+    fun stopWeatherSound() {
+        val tr = synchronized(weatherLock) {
+            weatherGen++
+            weatherKind = null
+            val t = weatherTrack
+            weatherTrack = null
+            t
+        }
+        if (tr != null) fadeAndRelease(tr, 800L)
+    }
+
+    private fun fadeAndRelease(tr: AudioTrack, durationMs: Long) {
+        Thread {
+            try {
+                val steps = (durationMs / 30L).toInt().coerceAtLeast(1)
+                for (s in 1..steps) {
+                    val g = (0.5 * (1.0 + cos(PI * s.toDouble() / steps))).toFloat()
+                    runCatching { tr.setVolume(g) }
+                    Thread.sleep(30L)
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { tr.stop() }
+                runCatching { tr.release() }
+            }
+        }.start()
+    }
+
+    private fun has(s: String, vararg keys: String): Boolean = keys.any { s.contains(it) }
+
+    private fun weatherKindOf(type: String): String {
+        val s = type.trim().lowercase()
+        return when {
+            has(s, "snow", "sleet", "blizzard", "снег", "снеж", "метел") -> "snow"
+            has(s, "rain", "drizzle", "shower", "storm", "thunder", "drop",
+                "дожд", "ливен", "ливн", "морос", "гроз", "капл") -> "rain"
+            has(s, "wind", "cloud", "overcast", "fog", "mist", "haze",
+                "ветер", "ветр", "облач", "пасмур", "туман") -> "wind"
+            else -> "sun"
+        }
+    }
+
     // ---------------------------------------------------------------- синтез
 
     /** Мягкий низкий «толчок» с падающей частотой. */
@@ -169,6 +361,30 @@ object AudioEngine {
             phase += TWO_PI * f / SR
             val t = i.toDouble() / SR
             val env = (1.0 - exp(-t * 350.0)) * exp(-decay * t)
+            out[idx] += vol * env * sin(phase)
+        }
+    }
+
+    /**
+     * Бархатный «толчок» сердца: частота плавно падает от f0 к f1 (обе в тёплом диапазоне),
+     * атака sin² (~28 мс, никакого щелчка), мягкое затухание и косинусный хвост.
+     */
+    private fun addVelvetThump(
+        out: DoubleArray, startSec: Double, f0: Double, f1: Double,
+        durSec: Double, vol: Double, decay: Double, attack: Double = 0.028
+    ) {
+        val start = (startSec * SR).toInt()
+        val n = (durSec * SR).toInt()
+        val tail = min(0.08, durSec * 0.3)
+        var phase = 0.0
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            val p = i.toDouble() / n
+            phase += TWO_PI * (f0 + (f1 - f0) * smooth(p)) / SR
+            var env = sin(0.5 * PI * min(1.0, t / attack)).let { it * it } * exp(-decay * t)
+            if (t > durSec - tail) env *= 0.5 * (1.0 + cos(PI * (t - (durSec - tail)) / tail))
             out[idx] += vol * env * sin(phase)
         }
     }
@@ -288,19 +504,22 @@ object AudioEngine {
     }
 
     /**
-     * Тёплое сердцебиение для динамика телефона: базовая частота 110-180 Гц и гармоника 220 Гц
-     * (саб-баса нет), мягкое насыщение, Highpass 85 Гц и срез верхнего «дребезга».
+     * Нежное сердцебиение для микродинамика: «туп» 185→150 Гц и «тук» 165→132 Гц с тихими
+     * гармониками 225-240 Гц. Весь тон лежит в 130-240 Гц, огибающая плавная (атака 28 мс),
+     * насыщения нет (никаких жёстких гармоник). Highpass 110 Гц стоит до и после реверберации,
+     * сверху мягкий срез ~620 Гц: звук получается тёплым и бархатным.
      */
     private fun genHeartbeat(): DoubleArray {
         val buf = DoubleArray((1.1 * SR).toInt())
-        addThump(buf, 0.00, 165.0, 128.0, 0.30, 1.00, 13.0)   // «туп»
-        addThump(buf, 0.00, 220.0, 208.0, 0.24, 0.45, 17.0)   // гармоника 220 Гц
-        addThump(buf, 0.27, 140.0, 112.0, 0.30, 0.85, 14.0)   // «тук»
-        addThump(buf, 0.27, 220.0, 204.0, 0.24, 0.40, 18.0)
-        for (i in buf.indices) buf[i] = tanh(1.4 * buf[i])
-        val r = reverb(buf, 0.22, 0.6, 0.70)
-        highpass(r, 85.0)
-        lowpass(r, 2400.0)
+        addVelvetThump(buf, 0.00, 185.0, 150.0, 0.40, 1.00, 8.5)      // «туп»
+        addVelvetThump(buf, 0.00, 240.0, 225.0, 0.34, 0.30, 11.0)     // гармоника
+        addVelvetThump(buf, 0.30, 165.0, 132.0, 0.40, 0.82, 9.0)      // «тук»
+        addVelvetThump(buf, 0.30, 235.0, 222.0, 0.34, 0.26, 11.5)     // гармоника
+        highpass(buf, 110.0, 2)
+        val r = reverb(buf, 0.20, 0.6, 0.68)
+        highpass(r, 110.0, 2)
+        softLowpass(r, 620.0, 2)
+        fadeEnd(r, 0.12)
         return r
     }
 
@@ -383,7 +602,6 @@ object AudioEngine {
         return reverb(buf, 0.30, 0.8, 0.72)
     }
 
-    /** Звук отправки: быстрое «а-ой» с падающей интонацией. */
     /**
      * Мягкое «а-ой» в стерео: первый слог слева, второй справа,
      * у каналов разная реверберация, поэтому звук объёмный.
@@ -534,10 +752,13 @@ object AudioEngine {
     /**
      * Бархатная нота: чистый синус плюс немного треугольника, лёгкое расстроенное дублирование,
      * ADSR без щелчков (атака sin², спад до sustain, медленное затухание, косинусный release).
+     * [subMix] — примесь треугольника на октаву ниже; для нот ниже 220 Гц ставьте 0.0,
+     * чтобы под-октава не уходила в хрип микродинамика.
      */
     private fun addVelvet(
         out: DoubleArray, startSec: Double, freq: Double, durSec: Double, vol: Double,
-        attack: Double, decay: Double, sustain: Double, release: Double
+        attack: Double, decay: Double, sustain: Double, release: Double,
+        subMix: Double = 0.22
     ) {
         val start = (startSec * SR).toInt()
         val n = (durSec * SR).toInt()
@@ -555,7 +776,7 @@ object AudioEngine {
             }
             val w = sin(TWO_PI * freq * t) +
                 0.55 * sin(TWO_PI * freq * 1.002 * t) +
-                0.22 * triangleWave(TWO_PI * freq * 0.5 * t)
+                subMix * triangleWave(TWO_PI * freq * 0.5 * t)
             out[idx] += vol * env * w
         }
     }
@@ -586,13 +807,14 @@ object AudioEngine {
 
     /** «Эфир»: полосовой шум (фильтр Чемберлина), центральная частота плавно плывёт от fa к fb. */
     private fun addAirSweep(
-        out: DoubleArray, startSec: Double, durSec: Double, fa: Double, fb: Double, vol: Double
+        out: DoubleArray, startSec: Double, durSec: Double, fa: Double, fb: Double, vol: Double,
+        seed0: Long = 987654321L
     ) {
         val start = (startSec * SR).toInt()
         val n = (durSec * SR).toInt()
         var low = 0.0
         var band = 0.0
-        var seed = 987654321L
+        var seed = seed0
         val q = 0.35
         for (i in 0 until n) {
             val idx = start + i
@@ -663,6 +885,513 @@ object AudioEngine {
         return r
     }
 
+    // ------------------------------------------------- вспомогательное для новых звуков
+
+    /** Косинусное затухание последних [sec] секунд: конец буфера всегда приходит в ноль. */
+    private fun fadeEnd(x: DoubleArray, sec: Double) {
+        val m = (sec * SR).toInt().coerceIn(1, x.size)
+        for (i in 0 until m) {
+            x[x.size - m + i] *= 0.5 * (1.0 + cos(PI * i / m))
+        }
+    }
+
+    /**
+     * Финальная обработка под микродинамик: срез ниже [lowCut] Гц (24 дБ/окт), мягкий срез
+     * выше [highCut] Гц и затухание на конце буфера.
+     */
+    private fun finishSoft(
+        x: DoubleArray, lowCut: Double = 115.0, highCut: Double = 2200.0,
+        passes: Int = 2, fade: Double = 0.30
+    ) {
+        highpass(x, lowCut, 2)
+        softLowpass(x, highCut, passes)
+        fadeEnd(x, fade)
+    }
+
+    /**
+     * Кладёт звук в стерео-пару: [gen] рисует ноту в отдельный буфер длиной [durSec]
+     * (начало 0.0), затем он ставится в [startSec] с панорамой [pan] (0 = лево, 1 = право).
+     */
+    private fun placed(
+        l: DoubleArray, r: DoubleArray, startSec: Double, durSec: Double, pan: Double,
+        gen: (DoubleArray) -> Unit
+    ) {
+        val n = (durSec * SR).toInt()
+        val tmp = DoubleArray(n)
+        gen(tmp)
+        val a = pan.coerceIn(0.0, 1.0) * PI / 2.0
+        val gl = cos(a)
+        val gr = sin(a)
+        val s = (startSec * SR).toInt()
+        for (i in 0 until n) {
+            val idx = s + i
+            if (idx >= l.size || idx >= r.size) break
+            l[idx] += tmp[i] * gl
+            r[idx] += tmp[i] * gr
+        }
+    }
+
+    private fun placedVelvet(
+        l: DoubleArray, r: DoubleArray, startSec: Double, pan: Double, freq: Double,
+        durSec: Double, vol: Double, attack: Double = 0.04, release: Double = durSec * 0.55
+    ) = placed(l, r, startSec, durSec, pan) {
+        addVelvet(it, 0.0, freq, durSec, vol, attack, 0.14, 0.45, release, if (freq < 220.0) 0.0 else 0.22)
+    }
+
+    private fun placedGlide(
+        l: DoubleArray, r: DoubleArray, startSec: Double, pan: Double, fa: Double, fb: Double,
+        durSec: Double, vol: Double, attack: Double, release: Double
+    ) = placed(l, r, startSec, durSec, pan) {
+        addGlide(it, 0.0, fa, fb, durSec, vol, attack, release)
+    }
+
+    private fun placedPluck(
+        l: DoubleArray, r: DoubleArray, startSec: Double, pan: Double, freq: Double,
+        durSec: Double, vol: Double, decay: Double, bell: Double = 0.0
+    ) = placed(l, r, startSec, durSec, pan) {
+        addPluck(it, 0.0, freq, durSec, vol, decay, bell)
+    }
+
+    /**
+     * Мягкая «цифровая капелька»: sin² атака 12 мс, быстрое экспоненциальное затухание,
+     * тихий октавный обертон и (по желанию) стеклянный неоктавный обертон [bell].
+     */
+    private fun addPluck(
+        out: DoubleArray, startSec: Double, freq: Double, durSec: Double, vol: Double,
+        decay: Double, bell: Double = 0.0
+    ) {
+        val start = (startSec * SR).toInt()
+        val n = (durSec * SR).toInt()
+        val rel = min(0.25, durSec * 0.4)
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            var env = sin(0.5 * PI * min(1.0, t / 0.012)).let { it * it } * exp(-decay * t)
+            if (t > durSec - rel) env *= 0.5 * (1.0 + cos(PI * (t - (durSec - rel)) / rel))
+            val w = sin(TWO_PI * freq * t) +
+                0.28 * sin(TWO_PI * freq * 2.0 * t) * exp(-decay * 1.5 * t) +
+                bell * sin(TWO_PI * freq * 2.76 * t) * exp(-decay * 2.0 * t)
+            out[idx] += vol * env * w
+        }
+    }
+
+    /** Тёплый «вдох»: чистые синусы с плавным нарастанием и спадом по sin² (без под-баса). */
+    private fun addSwell(out: DoubleArray, startSec: Double, durSec: Double, freq: Double, vol: Double) {
+        val start = (startSec * SR).toInt()
+        val n = (durSec * SR).toInt()
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            val env = sin(PI * i.toDouble() / n).let { it * it }
+            val w = sin(TWO_PI * freq * t) + 0.5 * sin(TWO_PI * freq * 1.003 * t)
+            out[idx] += vol * env * w
+        }
+    }
+
+    // ------------------------------------------------- новые звуки событий
+
+    /**
+     * Спящее устройство, ~8 с: два медленных «вдоха-выдоха» (мягкий воздушный шум 330-520 Гц)
+     * на тёплом мягком аккорде A→G, вдали два тихих колокольчика. Нет резких атак и писка.
+     */
+    private fun genSleepAmbient(): DoubleArray {
+        val buf = DoubleArray((8.0 * SR).toInt())
+        addAirSweep(buf, 0.10, 3.60, 340.0, 520.0, 0.22, 301L)
+        addAirSweep(buf, 4.00, 3.80, 330.0, 480.0, 0.18, 302L)
+        addSwell(buf, 0.00, 4.0, 220.00, 0.16)    // A3
+        addSwell(buf, 0.00, 4.0, 329.63, 0.10)    // E4
+        addSwell(buf, 0.10, 4.0, 261.63, 0.07)    // C4
+        addSwell(buf, 3.80, 4.2, 196.00, 0.14)    // G3
+        addSwell(buf, 3.80, 4.2, 293.66, 0.09)    // D4
+        addSwell(buf, 3.90, 4.1, 246.94, 0.06)    // B3
+        addVelvet(buf, 2.40, 493.88, 1.8, 0.035, 0.12, 0.25, 0.40, 1.00)   // далёкий звон B4
+        addVelvet(buf, 5.90, 392.00, 1.8, 0.030, 0.12, 0.25, 0.40, 1.00)   // G4
+        val r = reverb(buf, 0.50, 1.3, 0.80)
+        finishSoft(r, 115.0, 1500.0, 2, 0.40)
+        return r
+    }
+
+    /**
+     * Пробуждение Wi-Fi (~2.8 с): три мягких воздушных импульса в среднем регистре
+     * (всё выше и ярче, но не выше ~1 кГц) и тихие тоны «просыпания» D4 → G4 → A4.
+     */
+    private fun genWifiScan1(): DoubleArray {
+        val buf = DoubleArray((2.8 * SR).toInt())
+        addAirSweep(buf, 0.00, 0.65, 520.0, 780.0, 0.30, 11L)
+        addAirSweep(buf, 0.50, 0.65, 600.0, 900.0, 0.26, 23L)
+        addAirSweep(buf, 1.00, 0.75, 700.0, 1050.0, 0.22, 37L)
+        addVelvet(buf, 0.08, 293.66, 0.9, 0.13, 0.05, 0.15, 0.40, 0.55)   // D4
+        addVelvet(buf, 0.58, 392.00, 0.9, 0.13, 0.05, 0.15, 0.40, 0.55)   // G4
+        addVelvet(buf, 1.08, 440.00, 1.0, 0.14, 0.05, 0.15, 0.40, 0.60)   // A4
+        addVelvet(buf, 1.55, 587.33, 1.2, 0.07, 0.08, 0.20, 0.40, 0.80)   // D5, лёгкий отклик
+        val r = reverb(buf, 0.50, 1.0, 0.78)
+        finishSoft(r, 115.0, 1900.0)
+        return r
+    }
+
+    /**
+     * Усиленное сканирование Wi-Fi (~3.6 с): глубокая тёплая подложка, два плавных глиссандо,
+     * широкий эфир ниже ~900 Гц, восходящий и нисходящий перелив пентатоники D.
+     */
+    private fun genWifiScan2(): DoubleArray {
+        val buf = DoubleArray((3.6 * SR).toInt())
+        addSwell(buf, 0.00, 3.6, 196.00, 0.14)    // G3
+        addSwell(buf, 0.00, 3.6, 293.66, 0.12)    // D4
+        addSwell(buf, 0.05, 3.5, 369.99, 0.08)    // F#4
+        addGlide(buf, 0.00, 196.00, 293.66, 1.6, 0.22, 0.50, 0.60)
+        addGlide(buf, 0.60, 293.66, 440.00, 1.6, 0.12, 0.45, 0.60)
+        addAirSweep(buf, 0.00, 1.4, 400.0, 900.0, 0.24, 41L)
+        addAirSweep(buf, 1.40, 1.5, 900.0, 500.0, 0.16, 43L)
+        val up = doubleArrayOf(293.66, 369.99, 440.00, 587.33, 739.99)
+        for (k in up.indices) {
+            addVelvet(buf, 0.50 + 0.17 * k, up[k], 1.0, 0.11, 0.04, 0.14, 0.40, 0.60)
+        }
+        val down = doubleArrayOf(587.33, 440.00, 369.99, 293.66)
+        for (k in down.indices) {
+            addVelvet(buf, 1.90 + 0.20 * k, down[k], 1.1, 0.10, 0.04, 0.14, 0.40, 0.65)
+        }
+        val r = reverb(buf, 0.55, 1.2, 0.82)
+        finishSoft(r, 115.0, 1900.0, 2, 0.35)
+        return r
+    }
+
+    /**
+     * «Кто в моей сети», первый поиск (~3.2 с): мягкие цифровые «капельки» (пентатоника A moll)
+     * прыгают из канала в канал, затем спокойный аккорд «найдено» и два тихих отклика.
+     */
+    private fun genLanScan1(): Pair<DoubleArray, DoubleArray> {
+        val n = (3.2 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        val scale = doubleArrayOf(220.00, 261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25)
+        val order = intArrayOf(0, 2, 4, 3, 5, 7, 6, 8)
+        for (k in order.indices) {
+            val pan = if (k % 2 == 0) 0.22 else 0.78
+            placedPluck(l, r, 0.14 * k, pan, scale[order[k]], 1.1, 0.26 - 0.01 * k, 4.0, 0.10)
+        }
+        placedVelvet(l, r, 1.35, 0.40, 329.63, 1.5, 0.12)
+        placedVelvet(l, r, 1.35, 0.50, 440.00, 1.5, 0.12)
+        placedVelvet(l, r, 1.38, 0.60, 659.25, 1.4, 0.09)
+        placedPluck(l, r, 1.70, 0.30, 523.25, 1.0, 0.10, 3.5, 0.10)
+        placedPluck(l, r, 1.95, 0.70, 392.00, 1.0, 0.09, 3.5, 0.10)
+        val lr = reverb(l, 0.45, 1.0, 0.78)
+        val rr = reverb(r, 0.45, 1.2, 0.78)
+        finishSoft(lr, 115.0, 2300.0)
+        finishSoft(rr, 115.0, 2300.0)
+        return Pair(lr, rr)
+    }
+
+    /**
+     * «Кто в моей сети», дополнительный поиск (~3.4 с): другая тональность (E moll), быстрый
+     * зигзаг «пинг-понг» между каналами, тёплая низкая подложка и нисходящий хвост.
+     * Заметно отличается от Wi-Fi и от первого поиска.
+     */
+    private fun genLanScan2(): Pair<DoubleArray, DoubleArray> {
+        val n = (3.4 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        val e = doubleArrayOf(164.81, 329.63, 392.00, 440.00, 493.88, 587.33, 659.25)
+        val zig = intArrayOf(1, 3, 2, 4, 3, 5, 4, 6, 5, 4, 3, 2, 3, 1)
+        placedVelvet(l, r, 0.00, 0.50, 164.81, 2.8, 0.16, 0.30, 1.20)   // E3
+        placedVelvet(l, r, 0.10, 0.50, 246.94, 2.6, 0.10, 0.30, 1.20)   // B3
+        for (k in zig.indices) {
+            val pan = if (k % 2 == 0) 0.15 else 0.85
+            val vol = 0.18 + 0.05 * sin(PI * k / zig.size)
+            placedPluck(l, r, 0.105 * k, pan, e[zig[k]], 0.9, vol, 5.5, 0.16)
+        }
+        placedVelvet(l, r, 1.70, 0.35, 329.63, 1.6, 0.14)
+        placedVelvet(l, r, 1.70, 0.50, 493.88, 1.6, 0.13)
+        placedVelvet(l, r, 1.72, 0.65, 659.25, 1.6, 0.09)
+        val tail = doubleArrayOf(659.25, 493.88, 392.00, 329.63)
+        for (k in tail.indices) {
+            val pan = if (k % 2 == 0) 0.25 else 0.75
+            placedPluck(l, r, 2.20 + 0.20 * k, pan, tail[k], 0.6, 0.09, 4.0, 0.10)
+        }
+        val lr = reverb(l, 0.50, 1.1, 0.80)
+        val rr = reverb(r, 0.50, 1.3, 0.80)
+        finishSoft(lr, 115.0, 2400.0)
+        finishSoft(rr, 115.0, 2400.0)
+        return Pair(lr, rr)
+    }
+
+    /**
+     * GPS, первичный обмен сигналами, ровно 4.0 с: «отправка» (глиссандо вверх + каскад пентатоники
+     * D слева направо), приход в центре и «ответ» (глиссандо вниз + каскад справа налево).
+     */
+    private fun genGpsExchange1(): Pair<DoubleArray, DoubleArray> {
+        val n = (4.0 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        placedGlide(l, r, 0.00, 0.15, 196.0, 392.0, 1.7, 0.28, 0.50, 0.70)
+        placedGlide(l, r, 0.30, 0.40, 261.63, 523.25, 1.5, 0.10, 0.45, 0.70)
+        val up = doubleArrayOf(293.66, 369.99, 440.00, 587.33, 739.99)
+        for (k in up.indices) {
+            placedVelvet(l, r, 0.20 + 0.16 * k, 0.10 + 0.20 * k, up[k], 0.9, 0.10, 0.03, 0.50)
+        }
+        placedVelvet(l, r, 1.75, 0.50, 293.66, 1.4, 0.18, 0.06, 0.80)
+        placedVelvet(l, r, 1.78, 0.50, 440.00, 1.3, 0.13, 0.06, 0.80)
+        placedGlide(l, r, 1.90, 0.70, 392.0, 246.94, 1.8, 0.18, 0.40, 0.80)
+        val down = doubleArrayOf(739.99, 587.33, 440.00, 369.99, 293.66)
+        for (k in down.indices) {
+            placedVelvet(l, r, 2.15 + 0.17 * k, 0.90 - 0.20 * k, down[k], 0.9, 0.09, 0.03, 0.50)
+        }
+        placedVelvet(l, r, 2.90, 0.50, 293.66, 1.1, 0.10, 0.10, 0.70)
+        val lr = reverb(l, 0.55, 1.3, 0.82)
+        val rr = reverb(r, 0.55, 1.6, 0.82)
+        finishSoft(lr, 115.0, 2100.0, 2, 0.30)
+        finishSoft(rr, 115.0, 2100.0, 2, 0.30)
+        return Pair(lr, rr)
+    }
+
+    /**
+     * GPS, усиленный обмен, ровно 5.0 с: глубокая подложка G/D, две «отправки», пинг-понг эхо
+     * между каналами, аккорд прихода, два ответных глиссандо и длинный каскад вниз.
+     */
+    private fun genGpsExchange2(): Pair<DoubleArray, DoubleArray> {
+        val n = (5.0 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        placed(l, r, 0.00, 4.6, 0.50) { addSwell(it, 0.0, 4.6, 196.00, 0.16) }   // G3
+        placed(l, r, 0.00, 4.6, 0.50) { addSwell(it, 0.0, 4.6, 293.66, 0.12) }   // D4
+        placedGlide(l, r, 0.00, 0.15, 196.00, 392.00, 1.6, 0.30, 0.50, 0.70)
+        placedGlide(l, r, 0.35, 0.30, 246.94, 493.88, 1.75, 0.14, 0.50, 0.70)
+        val up = doubleArrayOf(293.66, 369.99, 440.00, 587.33, 739.99, 880.00)
+        for (k in up.indices) {
+            placedVelvet(l, r, 0.15 + 0.13 * k, 0.08 + 0.16 * k, up[k], 0.9, 0.10, 0.03, 0.50)
+        }
+        for (e in 0 until 4) {
+            val pan = if (e % 2 == 0) 0.20 else 0.80
+            placedVelvet(l, r, 1.90 + 0.28 * e, pan, 587.33, 0.8, 0.14 * exp(-0.5 * e), 0.03, 0.45)
+        }
+        val chord = doubleArrayOf(293.66, 369.99, 440.00, 587.33)
+        for (k in chord.indices) {
+            placedVelvet(l, r, 1.70 + 0.02 * k, 0.5, chord[k], 1.8, 0.14 / (1.0 + 0.15 * k), 0.06, 1.00)
+        }
+        placedGlide(l, r, 2.00, 0.75, 392.00, 246.94, 2.0, 0.18, 0.45, 0.90)
+        placedGlide(l, r, 2.30, 0.60, 493.88, 293.66, 1.9, 0.10, 0.45, 0.90)
+        val down = doubleArrayOf(880.00, 739.99, 587.33, 440.00, 369.99, 293.66, 246.94)
+        for (k in down.indices) {
+            placedVelvet(l, r, 2.40 + 0.15 * k, 0.92 - 0.14 * k, down[k], 0.9, 0.09, 0.03, 0.50)
+        }
+        placedVelvet(l, r, 3.60, 0.50, 293.66, 1.4, 0.16, 0.10, 0.90)
+        placedVelvet(l, r, 3.62, 0.50, 440.00, 1.38, 0.11, 0.10, 0.90)
+        val lr = reverb(l, 0.58, 1.4, 0.84)
+        val rr = reverb(r, 0.58, 1.7, 0.84)
+        finishSoft(lr, 115.0, 2100.0, 2, 0.35)
+        finishSoft(rr, 115.0, 2100.0, 2, 0.35)
+        return Pair(lr, rr)
+    }
+
+    /**
+     * Получение сигнала SOTA (~2 с): короткий мягкий «эфир», округлая волна-глиссандо
+     * и тёплый двойной тон приёма с долгим мягким хвостом. Без острых атак.
+     */
+    private fun genSotaReceive(): DoubleArray {
+        val buf = DoubleArray((2.0 * SR).toInt())
+        addAirSweep(buf, 0.00, 0.50, 650.0, 1000.0, 0.14, 71L)
+        addGlide(buf, 0.00, 293.66, 392.00, 0.95, 0.34, 0.12, 0.35)
+        addVelvet(buf, 0.38, 392.00, 1.5, 0.26, 0.05, 0.20, 0.50, 0.90)   // G4
+        addVelvet(buf, 0.40, 587.33, 1.4, 0.13, 0.05, 0.20, 0.50, 0.90)   // D5
+        addVelvet(buf, 0.38, 196.00, 1.5, 0.14, 0.06, 0.20, 0.50, 0.90, 0.0)   // G3, тёплое тело
+        val r = reverb(buf, 0.45, 0.9, 0.76)
+        finishSoft(r, 115.0, 1700.0, 2, 0.30)
+        return r
+    }
+
+    // ------------------------------------------------- погодные фоны (петли 12 с)
+
+    private fun genWeather(kind: String): DoubleArray = makeLoop(
+        when (kind) {
+            "rain" -> genRain()
+            "wind" -> genWind()
+            "snow" -> genSnow()
+            else -> genSun()
+        }
+    )
+
+    /** Бесшовная петля: хвост (после LOOP_SEC) подмешивается в начало равномерной по мощности кривой. */
+    private fun makeLoop(x: DoubleArray): DoubleArray {
+        val len = (LOOP_SEC * SR).toInt()
+        val fade = (LOOP_FADE * SR).toInt()
+        val out = DoubleArray(len)
+        for (i in 0 until len) out[i] = x[i]
+        for (i in 0 until fade) {
+            val a = 0.5 * PI * i / fade
+            out[i] = x[i] * sin(a) + x[len + i] * cos(a)
+        }
+        return out
+    }
+
+    /** Частота, подогнанная под целое число периодов за LOOP_SEC: фаза на стыке петли совпадает. */
+    private fun periodic(freq: Double): Double = round(freq * LOOP_SEC) / LOOP_SEC
+
+    private fun weatherLen(): Int = ((LOOP_SEC + LOOP_FADE) * SR).toInt()
+
+    /** Полосовой шум (фильтр Чемберлина) с частотой, меняющейся во времени. */
+    private inline fun bandNoise(n: Int, seed: Int, q: Double, fcAt: (Double) -> Double): DoubleArray {
+        val rnd = Random(seed)
+        val out = DoubleArray(n)
+        var low = 0.0
+        var band = 0.0
+        for (i in 0 until n) {
+            val fc = fcAt(i.toDouble() / SR)
+            val f = 2.0 * sin(PI * fc / SR)
+            val noise = rnd.nextDouble() * 2.0 - 1.0
+            low += f * band
+            val high = noise - low - q * band
+            band += f * high
+            out[i] = band
+        }
+        return out
+    }
+
+    /** Капля: короткий синус с лёгким подъёмом тона, sin² атака 4 мс. */
+    private fun addDrop(out: DoubleArray, startSec: Double, freq: Double, vol: Double, decay: Double) {
+        val start = (startSec * SR).toInt()
+        val n = (0.16 * SR).toInt()
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            val ph = TWO_PI * (freq * t + 0.18 * freq * (t - (1.0 - exp(-50.0 * t)) / 50.0))
+            val env = sin(0.5 * PI * min(1.0, t / 0.004)).let { it * it } * exp(-decay * t)
+            out[idx] += vol * env * sin(ph)
+        }
+    }
+
+    /** Тихий «хруст снега»: коротенький полосовой шум 320-1500 Гц с гладкой огибающей. */
+    private fun addCrunch(out: DoubleArray, startSec: Double, vol: Double, rnd: Random) {
+        val start = (startSec * SR).toInt()
+        val n = ((0.035 + 0.04 * rnd.nextDouble()) * SR).toInt()
+        val a1 = 1.0 - exp(-TWO_PI * 1500.0 / SR)
+        val a2 = 1.0 - exp(-TWO_PI * 320.0 / SR)
+        var l1 = 0.0
+        var l2 = 0.0
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val x = rnd.nextDouble() * 2.0 - 1.0
+            l1 += a1 * (x - l1)
+            l2 += a2 * (x - l2)
+            val p = i.toDouble() / n
+            val env = sin(PI * p).let { it * it }
+            out[idx] += vol * env * (l1 - l2) * 3.0
+        }
+    }
+
+    /** Тихий дождь: мягкий шум 200-2200 Гц, медленно «дышащий», и редкие округлые капли. */
+    private fun genRain(): DoubleArray {
+        val n = weatherLen()
+        val total = LOOP_SEC + LOOP_FADE
+        val rnd = Random(77)
+        val x = DoubleArray(n) { rnd.nextDouble() * 2.0 - 1.0 }
+        softLowpass(x, 2200.0, 2)
+        highpass(x, 200.0, 1)
+        normalize(x, 1.0)
+        for (i in 0 until n) {
+            val t = i.toDouble() / SR
+            x[i] *= 0.30 * (0.75 + 0.25 * sin(TWO_PI * t / LOOP_SEC * 2.0 + 0.7))
+        }
+        repeat((total * 6.0).toInt()) {
+            val start = rnd.nextDouble() * (total - 0.2)
+            val f = 520.0 * exp(rnd.nextDouble() * ln(2.6))
+            addDrop(x, start, f, 0.05 + 0.10 * rnd.nextDouble(), 28.0 + 20.0 * rnd.nextDouble())
+        }
+        return reverb(x, 0.25, 0.8, 0.72)
+    }
+
+    /** Лёгкий ветер: два «плывущих» полосовых шума и медленные порывы (периоды кратны петле). */
+    private fun genWind(): DoubleArray {
+        val n = weatherLen()
+        val a = bandNoise(n, 101, 0.55) { t ->
+            300.0 + 170.0 * (0.5 + 0.5 * sin(TWO_PI * t / LOOP_SEC * 2.0)) +
+                60.0 * sin(TWO_PI * t / LOOP_SEC * 3.0)
+        }
+        val b = bandNoise(n, 202, 0.70) { t -> 620.0 + 180.0 * sin(TWO_PI * t / LOOP_SEC * 2.0 + 1.0) }
+        normalize(a, 1.0)
+        normalize(b, 1.0)
+        val x = DoubleArray(n)
+        for (i in 0 until n) {
+            val t = i.toDouble() / SR
+            val g1 = 0.5 + 0.5 * sin(TWO_PI * t / LOOP_SEC * 2.0 - 1.2)
+            val g2 = 0.5 + 0.5 * sin(TWO_PI * t / LOOP_SEC * 3.0 + 0.4)
+            val gust = 0.30 + 0.70 * smooth(g1 * 0.7 + g2 * 0.3)
+            x[i] = gust * (a[i] + 0.35 * b[i] * g2)
+        }
+        softLowpass(x, 1300.0, 2)
+        highpass(x, 160.0, 1)
+        return reverb(x, 0.20, 1.0, 0.75)
+    }
+
+    /**
+     * Спокойный солнечный эмбиент: тёплый мажорный аккорд G add9 с медленным дыханием
+     * (частоты подогнаны под петлю) и редкие мягкие колокольчики пентатоники G.
+     */
+    private fun genSun(): DoubleArray {
+        val n = weatherLen()
+        val total = LOOP_SEC + LOOP_FADE
+        val x = DoubleArray(n)
+        val chord = doubleArrayOf(196.00, 293.66, 392.00, 493.88, 587.33)   // G3 D4 G4 B4 D5
+        for (k in chord.indices) {
+            val f1 = periodic(chord[k])
+            val f2 = periodic(chord[k] * 1.003)
+            val vol = 0.20 / (1.0 + 0.25 * k)
+            val cyc = (1 + k % 2).toDouble()
+            val ph = k * 1.3
+            for (i in 0 until n) {
+                val t = i.toDouble() / SR
+                val lfo = 0.55 + 0.45 * sin(TWO_PI * t / LOOP_SEC * cyc + ph)
+                x[i] += vol * lfo * (sin(TWO_PI * f1 * t) + 0.5 * sin(TWO_PI * f2 * t))
+            }
+        }
+        val rnd = Random(33)
+        val bells = doubleArrayOf(392.00, 493.88, 587.33, 783.99)
+        repeat((total / 2.6).toInt()) {
+            addPluck(
+                x, rnd.nextDouble() * (total - 0.5), bells[rnd.nextInt(bells.size)],
+                3.0, 0.05 + 0.05 * rnd.nextDouble(), 1.4, 0.12
+            )
+        }
+        val r = reverb(x, 0.50, 1.4, 0.82)
+        softLowpass(r, 1900.0, 2)
+        highpass(r, 120.0, 1)
+        return r
+    }
+
+    /** Снег: тихая позёмка, редкий мягкий хруст (кластеры по 1-3 зерна) и стеклянный звон. */
+    private fun genSnow(): DoubleArray {
+        val n = weatherLen()
+        val total = LOOP_SEC + LOOP_FADE
+        val rnd = Random(55)
+        val x = DoubleArray(n) { rnd.nextDouble() * 2.0 - 1.0 }
+        softLowpass(x, 900.0, 2)
+        highpass(x, 180.0, 1)
+        normalize(x, 1.0)
+        for (i in 0 until n) {
+            val t = i.toDouble() / SR
+            x[i] *= 0.14 * (0.70 + 0.30 * sin(TWO_PI * t / LOOP_SEC * 2.0 + 0.3))
+        }
+        repeat((total * 1.1).toInt()) {
+            var s = rnd.nextDouble() * (total - 0.3)
+            repeat(1 + rnd.nextInt(3)) {
+                addCrunch(x, s, 0.10 + 0.12 * rnd.nextDouble(), rnd)
+                s += 0.02 + 0.03 * rnd.nextDouble()
+            }
+        }
+        val bells = doubleArrayOf(587.33, 659.25, 739.99, 880.00)   // D5 E5 F#5 A5
+        repeat((total / 3.0).toInt()) {
+            addPluck(
+                x, rnd.nextDouble() * (total - 0.5), bells[rnd.nextInt(bells.size)],
+                3.0, 0.05 + 0.04 * rnd.nextDouble(), 1.2, 0.25
+            )
+        }
+        val r = reverb(x, 0.35, 1.2, 0.80)
+        softLowpass(r, 2200.0, 2)
+        return r
+    }
+
     // ------------------------------------------------------------- вывод звука
 
     private fun toPcm(x: DoubleArray, level: Double = 0.88): ShortArray {
@@ -687,27 +1416,30 @@ object AudioEngine {
         return out
     }
 
+    private fun buildTrack(samples: ShortArray, stereo: Boolean): AudioTrack =
+        AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(SR)
+                    .setChannelMask(if (stereo) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(samples.size * 2)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+
     private fun play(samples: ShortArray, stereo: Boolean = false, splash: Boolean = false) {
         Thread {
             var track: AudioTrack? = null
             try {
-                track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(SR)
-                            .setChannelMask(if (stereo) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(samples.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
+                track = buildTrack(samples, stereo)
                 track.write(samples, 0, samples.size)
                 if (splash) synchronized(splashTracks) { splashTracks.add(track) }
                 track.play()
