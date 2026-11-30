@@ -1,8 +1,6 @@
 package com.invisible.app.ui.screens
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.location.Geocoder
@@ -10,7 +8,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Looper
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.core.Spring
@@ -36,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
 import com.invisible.app.audio.AudioEngine
+import com.invisible.app.ui.components.GpsLinkScene
 import com.invisible.app.ui.components.HintText
 import com.invisible.app.ui.components.InfoRow
 import com.invisible.app.ui.components.NeonButton
@@ -43,8 +41,6 @@ import com.invisible.app.ui.components.NeonCard
 import com.invisible.app.ui.components.PermissionGate
 import com.invisible.app.ui.components.ScreenScaffold
 import com.invisible.app.ui.components.SectionTitle
-import com.invisible.app.ui.components.SatelliteView
-import com.invisible.app.ui.components.SonarView
 import com.invisible.app.data.system.WeatherTools
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -82,10 +78,9 @@ private fun geocode(context: Context, lat: Double, lon: Double): Pair<String?, S
 @Composable
 fun GpsSonarScreen(onBack: () -> Unit) {
     ScreenScaffold(
-        title = "",
+        title = "GPS",
         onBack = onBack,
-        accent = NeonGreen,
-        header = { SatelliteView(color = NeonGreen) }
+        accent = NeonGreen
     ) {
         PermissionGate(
             permissions = listOf(
@@ -112,7 +107,7 @@ private fun GpsContent() {
     var countryCode by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(true) }
     var providerOn by remember { mutableStateOf(true) }
-    var restartKey by remember { mutableIntStateOf(0) }
+    val restartKey by remember { mutableIntStateOf(0) }
 
     // Проверяем, включена ли геолокация в системе
     LaunchedEffect(Unit) {
@@ -190,14 +185,6 @@ private fun GpsContent() {
         searching = false
     }
 
-    // Звук сонара, пока определяем позицию
-    LaunchedEffect(searching) {
-        while (searching) {
-            AudioEngine.sonar()
-            delay(3200)
-        }
-    }
-
     // Адрес через Geocoder (нужен интернет)
     val key = location?.let { String.format(Locale.US, "%.4f,%.4f", it.latitude, it.longitude) }
     LaunchedEffect(key) {
@@ -219,7 +206,14 @@ private fun GpsContent() {
         label = "flagScale"
     )
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        SonarView(active = searching, color = NeonGreen, modifier = Modifier.fillMaxWidth(0.7f))
+        // спутник на орбите обменивается пакетами данных с центром радара;
+        // пока идёт поиск позиции, каждый цикл сопровождается мягким звуком
+        GpsLinkScene(
+            active = searching,
+            color = NeonGreen,
+            modifier = Modifier.fillMaxWidth(0.86f),
+            onLinkPulse = { AudioEngine.gpsLink() }
+        )
         if (flag != null) {
             Text(
                 text = flag,
@@ -254,7 +248,7 @@ private fun GpsContent() {
     NeonCard(NeonGreen) {
         SectionTitle("Координаты", NeonGreen)
         if (loc == null) {
-            HintText(if (searching) "Определяю позицию… Лучше выйти на открытое место." else "Позицию определить не удалось. Нажмите «Определить заново».")
+            HintText(if (searching) "Определяю позицию… Лучше выйти на открытое место." else "Позицию определить не удалось. Выйдите на открытое место и откройте экран заново.")
         } else {
             InfoRow("Широта", fmt6(loc.latitude))
             InfoRow("Долгота", fmt6(loc.longitude))
@@ -267,39 +261,21 @@ private fun GpsContent() {
         }
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        NeonButton("Определить заново", NeonGreen) {
-            location = null
-            address = null
-            countryCode = null
-            AudioEngine.click()
-            restartKey += 1
-        }
-    }
     if (loc != null) {
         val coords = "${fmt6(loc.latitude)}, ${fmt6(loc.longitude)}"
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            NeonButton("Копировать", NeonGreen) {
-                try {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("GPS", coords))
-                    Toast.makeText(context, "Координаты скопированы", Toast.LENGTH_SHORT).show()
-                } catch (_: Exception) {
+        NeonButton("Поделиться координатами", NeonGreen, Modifier.fillMaxWidth()) {
+            AudioEngine.shareChime()
+            try {
+                val text = coords + "\nhttps://maps.google.com/?q=" +
+                    fmt6(loc.latitude) + "," + fmt6(loc.longitude)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
                 }
-            }
-            NeonButton("Поделиться", NeonGreen) {
-                try {
-                    val text = coords + "\nhttps://maps.google.com/?q=" +
-                        fmt6(loc.latitude) + "," + fmt6(loc.longitude)
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, text)
-                    }
-                    context.startActivity(
-                        Intent.createChooser(send, "Поделиться координатами").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Exception) {
-                }
+                context.startActivity(
+                    Intent.createChooser(send, "Поделиться координатами").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
             }
         }
     }

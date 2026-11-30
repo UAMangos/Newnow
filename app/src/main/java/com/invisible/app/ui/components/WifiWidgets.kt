@@ -2,6 +2,7 @@ package com.invisible.app.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,18 +21,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.invisible.app.data.system.NetKind
 import com.invisible.app.data.system.WifiTools
+import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonGreen
 import com.invisible.app.ui.theme.NeonRed
-import com.invisible.app.ui.theme.neonColor
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -63,100 +63,155 @@ fun SignalBars(rssi: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** Плавная центральная анимация: от значка Wi-Fi расходятся радиоволны. */
+// ---------------------------------------------------------------- мягкие голубые волны
+
+private val IceCyan = Color(0xFFA6F9FF)
+private val SkyCyan = Color(0xFF38C6FF)
+
+/** Огибающая волны: плавное появление и долгое мягкое затухание. */
+private fun softFade(ph: Float): Float {
+    val x = (ph / 0.14f).coerceIn(0f, 1f)
+    val fadeIn = x * x * (3f - 2f * x)
+    val out = (1f - ph).coerceIn(0f, 1f)
+    return fadeIn * out * out
+}
+
+/** Цвет волны: от чистого циана (#00F3FF) к нежному ледяному голубому. Розового нет. */
+private fun waveColor(base: Color, ph: Float): Color =
+    lerp(lerp(base, SkyCyan, 0.25f), IceCyan, (ph * 0.7f).coerceIn(0f, 1f))
+
+/** Широкая полупрозрачная дуга: несколько слоёв разной толщины дают мягкие размытые края. */
+private fun DrawScope.softArc(
+    c: Offset, rad: Float, startDeg: Float, sweepDeg: Float,
+    col: Color, a: Float, widthDp: Float, glow: Boolean
+) {
+    if (rad < 2f || a <= 0.002f) return
+    val tl = Offset(c.x - rad, c.y - rad)
+    val sz = Size(rad * 2f, rad * 2f)
+    val w = widthDp.dp.toPx()
+    if (glow) {
+        drawArc(
+            color = col.copy(alpha = (a * 0.80f).coerceIn(0f, 1f)),
+            startAngle = startDeg, sweepAngle = sweepDeg, useCenter = false,
+            topLeft = tl, size = sz, style = Stroke(w * 1.3f, cap = StrokeCap.Round)
+        )
+    } else {
+        drawArc(
+            color = col.copy(alpha = a * 0.10f),
+            startAngle = startDeg, sweepAngle = sweepDeg, useCenter = false,
+            topLeft = tl, size = sz, style = Stroke(w, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = col.copy(alpha = a * 0.16f),
+            startAngle = startDeg, sweepAngle = sweepDeg, useCenter = false,
+            topLeft = tl, size = sz, style = Stroke(w * 0.62f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = col.copy(alpha = a * 0.34f),
+            startAngle = startDeg, sweepAngle = sweepDeg, useCenter = false,
+            topLeft = tl, size = sz, style = Stroke(w * 0.30f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color.White.copy(alpha = a * 0.28f),
+            startAngle = startDeg, sweepAngle = sweepDeg, useCenter = false,
+            topLeft = tl, size = sz, style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+/** То же самое для полного кольца (экран «Кто в моей сети»). */
+private fun DrawScope.softRing(
+    c: Offset, rad: Float, col: Color, a: Float, widthDp: Float, glow: Boolean
+) {
+    if (rad < 2f || a <= 0.002f) return
+    val w = widthDp.dp.toPx()
+    if (glow) {
+        drawCircle(col.copy(alpha = (a * 0.80f).coerceIn(0f, 1f)), rad, c, style = Stroke(w * 1.3f))
+    } else {
+        drawCircle(col.copy(alpha = a * 0.10f), rad, c, style = Stroke(w))
+        drawCircle(col.copy(alpha = a * 0.16f), rad, c, style = Stroke(w * 0.62f))
+        drawCircle(col.copy(alpha = a * 0.34f), rad, c, style = Stroke(w * 0.30f))
+        drawCircle(Color.White.copy(alpha = a * 0.28f), rad, c, style = Stroke(1.2.dp.toPx()))
+    }
+}
+
+/** Нежная центральная анимация: от значка Wi-Fi неторопливо расходятся голубые неоновые волны. */
 @Composable
-fun WifiWavesView(color: Color, modifier: Modifier = Modifier) {
+fun WifiWavesView(color: Color = NeonCyan, modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "wifiWaves")
     val p by t.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(7200, easing = LinearEasing), RepeatMode.Restart),
         label = "wifiWavesPhase"
     )
-    NeonCanvas(modifier.fillMaxWidth().height(170.dp), 12.dp) { glow ->
-        val base = Offset(size.width / 2f, size.height * 0.80f)
-        val maxR = size.height * 0.74f
-        for (k in 0 until 4) {
-            val ph = (p + k / 4f) % 1f
-            val e = FastOutSlowInEasing.transform(ph)
-            val a = (1f - ph) * (1f - ph)
-            val rad = maxR * e
-            val col = neonColor(0.45f + 0.25f * ph)
-            val w = (if (glow) 9f else 2.5f) + 3f * a
-            drawArc(
-                color = col.copy(alpha = a * (if (glow) 0.9f else 0.85f)),
-                startAngle = -140f,
-                sweepAngle = 100f,
-                useCenter = false,
-                topLeft = Offset(base.x - rad, base.y - rad),
-                size = Size(rad * 2f, rad * 2f),
-                style = Stroke(w.dp.toPx(), cap = StrokeCap.Round)
+    val breath by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "wifiWavesBreath"
+    )
+    NeonCanvas(modifier.fillMaxWidth().height(180.dp), 16.dp) { glow ->
+        val base = Offset(size.width / 2f, size.height * 0.84f)
+        val maxR = size.height * 0.80f
+        if (!glow) {
+            // мягкий голубой ореол вокруг источника
+            val halo = maxR * 0.95f
+            drawCircle(
+                Brush.radialGradient(
+                    0f to color.copy(alpha = 0.20f + 0.08f * breath),
+                    0.55f to color.copy(alpha = 0.06f),
+                    1f to Color.Transparent,
+                    center = base,
+                    radius = halo
+                ),
+                halo,
+                base
             )
         }
-        // центральная точка со свечением и «дыханием»
-        val breath = 0.5f + 0.5f * sin(p * 2f * PI.toFloat())
-        drawCircle(color.copy(alpha = if (glow) 0.9f else 0.30f), (14f + 4f * breath).dp.toPx(), base)
-        if (!glow) drawCircle(Color.White, 4.5.dp.toPx(), base)
+        for (k in 0 until 4) {
+            val ph = (p + k / 4f) % 1f
+            val rad = maxR * (0.10f + 0.90f * LinearOutSlowInEasing.transform(ph))
+            softArc(base, rad, -152f, 124f, waveColor(color, ph), softFade(ph), 12f + 20f * ph, glow)
+        }
+        // центр: мягко «дышит»
+        drawCircle(color.copy(alpha = if (glow) 0.80f else 0.26f), (15f + 4f * breath).dp.toPx(), base)
+        if (!glow) {
+            drawCircle(IceCyan.copy(alpha = 0.85f), 5.dp.toPx(), base)
+            drawCircle(Color.White, 2.6.dp.toPx(), base)
+        }
     }
 }
 
-/** Стилизованное распространение радиоволн от источника (роутера) слева направо. */
+/**
+ * Роутер слева и несколько широких мягких голубых волн, которые неторопливо расходятся
+ * вправо и затухают (окно «Сканирование сети Wi-Fi»).
+ */
 @Composable
 fun RadioWaveSource(active: Boolean, color: Color, modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "radioWave")
     val p by t.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(7600, easing = LinearEasing), RepeatMode.Restart),
         label = "radioWavePhase"
     )
-    val ripple by t.animateFloat(
+    val breath by t.animateFloat(
         initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "radioWaveRipple"
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "radioWaveBreath"
     )
-    NeonCanvas(modifier.fillMaxWidth().height(190.dp), 12.dp) { glow ->
+    NeonCanvas(modifier.fillMaxWidth().height(190.dp), 16.dp) { glow ->
         val src = Offset(size.width * 0.14f, size.height * 0.5f)
         val maxR = size.width * 0.80f
-        val spread = 62f
 
         if (active) {
-            // волновые фронты: дуги с лёгкой «рябью» и мягким затуханием
-            for (k in 0 until 5) {
-                val ph = (p + k / 5f) % 1f
-                val e = FastOutSlowInEasing.transform(ph)
-                val rad = maxR * e
-                if (rad < 4.dp.toPx()) continue
-                val a = (1f - ph) * (1f - ph)
-                val col = neonColor(0.5f + 0.3f * ph)
-                val path = Path()
-                var first = true
-                var deg = -spread
-                while (deg <= spread + 0.01f) {
-                    val ar = deg * PI.toFloat() / 180f
-                    val wob = 3.dp.toPx() * a * sin(ar * 7f + ripple + k)
-                    val r = rad + wob
-                    val pt = Offset(src.x + r * cos(ar), src.y + r * sin(ar))
-                    if (first) {
-                        path.moveTo(pt.x, pt.y)
-                        first = false
-                    } else {
-                        path.lineTo(pt.x, pt.y)
-                    }
-                    deg += 4f
-                }
-                drawPath(
-                    path,
-                    col.copy(alpha = a * (if (glow) 0.95f else 0.9f)),
-                    style = Stroke(((if (glow) 9f else 2.4f) + 3f * a).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-            }
             if (!glow) {
-                // мягкая заливка сектора вслед за волнами
+                // мягкая голубая подсветка вслед за волнами
                 drawCircle(
                     Brush.radialGradient(
-                        0f to color.copy(alpha = 0.16f),
+                        0f to color.copy(alpha = 0.14f + 0.05f * breath),
                         1f to Color.Transparent,
                         center = src,
                         radius = maxR * 0.9f
@@ -165,15 +220,20 @@ fun RadioWaveSource(active: Boolean, color: Color, modifier: Modifier = Modifier
                     src
                 )
             }
+            for (k in 0 until 4) {
+                val ph = (p + k / 4f) % 1f
+                val rad = maxR * (0.06f + 0.94f * LinearOutSlowInEasing.transform(ph))
+                softArc(src, rad, -60f, 120f, waveColor(color, ph), softFade(ph), 14f + 26f * ph, glow)
+            }
         }
 
         // источник: роутер с двумя антеннами
         drawRouterGlyph(src, 34.dp.toPx(), if (glow) color else Color.White, if (glow) 7.dp.toPx() else 2.6.dp.toPx())
-        drawCircle(color.copy(alpha = if (glow) 0.8f else 0.22f), 20.dp.toPx(), src)
+        drawCircle(color.copy(alpha = if (glow) 0.8f else 0.22f), (20f + 2f * breath).dp.toPx(), src)
     }
 }
 
-/** Импульсы расходятся от иконки телефона по сети; найденные узлы вспыхивают точками. */
+/** Мягкие голубые волны расходятся от телефона по сети; найденные узлы вспыхивают точками. */
 @Composable
 fun LanPulseView(
     active: Boolean,
@@ -185,23 +245,17 @@ fun LanPulseView(
     val p by t.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart),
         label = "lanPulsePhase"
     )
-    NeonCanvas(modifier.fillMaxWidth().height(230.dp), 12.dp) { glow ->
+    NeonCanvas(modifier.fillMaxWidth().height(230.dp), 14.dp) { glow ->
         val c = center
         val maxR = size.minDimension / 2f * 0.96f
         if (active) {
-            for (k in 0 until 3) {
-                val ph = (p + k / 3f) % 1f
-                val e = FastOutSlowInEasing.transform(ph)
-                val a = (1f - ph) * (1f - ph)
-                drawCircle(
-                    color = neonColor(0.5f + 0.2f * ph).copy(alpha = a * (if (glow) 0.95f else 0.9f)),
-                    radius = maxR * e,
-                    center = c,
-                    style = Stroke(((if (glow) 8f else 2.2f) + 3f * a).dp.toPx())
-                )
+            for (k in 0 until 4) {
+                val ph = (p + k / 4f) % 1f
+                val rad = maxR * LinearOutSlowInEasing.transform(ph)
+                softRing(c, rad, waveColor(color, ph), softFade(ph), 10f + 18f * ph, glow)
             }
         } else {
             drawCircle(color.copy(alpha = 0.25f), maxR * 0.5f, c, style = Stroke(1.4.dp.toPx()))

@@ -86,19 +86,15 @@ fun DeviceScreen(onBack: () -> Unit) {
             }
 
             NeonCard(NeonCyan) {
-                SectionTitle("Батарея и температура")
+                SectionTitle("Батарея")
                 NeonBar(d.batteryPercent / 100f, if (d.batteryPercent <= 20) NeonRed else NeonCyan)
                 InfoRow(
                     "Заряд",
                     "${d.batteryPercent}%" + if (d.charging) " (заряжается)" else ""
                 )
                 InfoRow(
-                    "Температура батареи",
+                    "Нагрев",
                     d.batteryTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
-                )
-                InfoRow(
-                    "Температура процессора",
-                    d.cpuTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
                 )
                 InfoRow(
                     "Циклы зарядки",
@@ -147,11 +143,6 @@ fun DeviceScreen(onBack: () -> Unit) {
                     InfoRow("Загрузка ↓", NeonSpeedText(sp.downBps), NeonGreen)
                     InfoRow("Отдача ↑", NeonSpeedText(sp.upBps), NeonCyan)
                     InfoRow("Подключение", sp.transport)
-                    InfoRow(
-                        "Канал по оценке системы",
-                        "↓ ${NetSpeedMonitor.formatKbps(sp.linkDownKbps)}  ↑ ${NetSpeedMonitor.formatKbps(sp.linkUpKbps)}"
-                    )
-                    HintText("Показан весь трафик телефона за последнюю секунду. Оценка канала приблизительная.")
                 }
             }
         }

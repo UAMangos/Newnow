@@ -39,7 +39,6 @@ import com.invisible.app.ui.components.signalColor
 import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.CaptionStyle
 import com.invisible.app.ui.theme.NeonCyan
-import com.invisible.app.ui.theme.NeonMagenta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -47,11 +46,11 @@ import kotlinx.coroutines.withContext
 /** Главный экран Wi-Fi: подробности текущего подключения и переходы на два вложенных экрана. */
 @Composable
 fun WifiRadarScreen(onBack: () -> Unit, onScan: () -> Unit, onLan: () -> Unit) {
-    ScreenScaffold(title = "Wi-Fi", onBack = onBack, accent = NeonMagenta) {
+    ScreenScaffold(title = "Wi-Fi", onBack = onBack, accent = NeonCyan) {
         PermissionGate(
             permissions = WifiTools.requiredPermissions(),
             rationale = "Чтобы показать имя и параметры сети, Android требует разрешение на геолокацию (и «Устройства поблизости» на Android 13+). Данные никуда не отправляются.",
-            accent = NeonMagenta
+            accent = NeonCyan
         ) {
             WifiMain(onScan, onLan)
         }
@@ -80,13 +79,12 @@ private fun WifiMain(onScan: () -> Unit, onLan: () -> Unit) {
     }
 
     val s = state
-    val accent = if (s != null && s.connected) signalColor(s.rssi) else NeonMagenta
 
-    // центральная анимация: от значка Wi-Fi расходятся радиоволны
-    WifiWavesView(color = accent)
+    // центральная анимация: от значка Wi-Fi неторопливо расходятся мягкие голубые волны
+    WifiWavesView(color = NeonCyan)
 
-    NeonCard(NeonMagenta) {
-        SectionTitle("Текущее подключение", NeonMagenta)
+    NeonCard(NeonCyan) {
+        SectionTitle("Текущее подключение", NeonCyan)
         if (!loaded) {
             HintText("Читаю данные сети…")
         } else if (s == null || !s.connected) {
@@ -115,12 +113,12 @@ private fun WifiMain(onScan: () -> Unit, onLan: () -> Unit) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        NeonButton("Сканирование сети Wi-Fi", NeonMagenta, Modifier.fillMaxWidth()) {
-            AudioEngine.click()
+        NeonButton("Сканирование сети Wi-Fi", NeonCyan, Modifier.fillMaxWidth()) {
+            AudioEngine.softScan()
             onScan()
         }
         NeonButton("Кто в моей сети", NeonCyan, Modifier.fillMaxWidth()) {
-            AudioEngine.click()
+            AudioEngine.softScan()
             onLan()
         }
     }

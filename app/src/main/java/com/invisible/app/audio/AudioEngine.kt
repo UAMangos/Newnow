@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -53,6 +54,9 @@ object AudioEngine {
                 cached("heart") { genHeartbeat() }
                 cached("hoho") { genHoHo() }
                 cachedStereo("icq") { genIcqStereo() }
+                cached("velvet", 0.60) { genVelvet() }
+                cached("gpslink", 0.55) { genGpsLink() }
+                cached("share", 0.60) { genShareChime() }
                 cached("data", 0.55) { genDataTransfer() }
                 for (k in TILE_CHORDS.indices) cached("tile$k", 0.50) { genTile(k) }
             } catch (_: Exception) {
@@ -71,6 +75,24 @@ object AudioEngine {
     /** Глубокий мягкий стерео-импульс сонара: низкий тон, плавная атака, длинное затухание. */
     fun sonar() {
         if (enabled) play(cachedStereo("sonar", 0.80) { genSonarStereo() }, true)
+    }
+
+    /**
+     * Бархатный звук кнопок Wi-Fi («Сканирование сети Wi-Fi», «Кто в моей сети»):
+     * низко-средние частоты, синус и треугольник, мягкий lowpass, плавная ADSR-огибающая.
+     */
+    fun softScan() {
+        if (enabled) play(cached("velvet", 0.60) { genVelvet() })
+    }
+
+    /** Атмосферный отклик GPS: спутник посылает пакеты данных в центр радара и получает ответ. */
+    fun gpsLink() {
+        if (enabled) play(cached("gpslink", 0.55) { genGpsLink() })
+    }
+
+    /** Мелодичный мягкий звук кнопки «Поделиться координатами». */
+    fun shareChime() {
+        if (enabled) play(cached("share", 0.60) { genShareChime() })
     }
 
     /** Мягкий уникальный аккорд для плитки главного экрана (kind = 0..5). */
@@ -433,6 +455,85 @@ object AudioEngine {
         addAdsr(buf, 1.70, 1174.7, 0.9, 0.18, 0.05, 0.15, 0.5, 0.5)
         val r = reverb(buf, 0.35, 0.8, 0.72)
         lowpass(r, 3200.0)
+        return r
+    }
+
+    // ------------------------------------------------- бархатные тона (Wi-Fi, GPS)
+
+    private fun triangleWave(phase: Double): Double = (2.0 / PI) * asin(sin(phase))
+
+    /** Нижние частоты без писка: несколько проходов однополюсного фильтра дают крутой спад. */
+    private fun softLowpass(x: DoubleArray, cutoffHz: Double, passes: Int = 3) {
+        repeat(passes) { lowpass(x, cutoffHz) }
+    }
+
+    /**
+     * Бархатная нота: чистый синус плюс немного треугольника, лёгкое расстроенное дублирование,
+     * ADSR без щелчков (атака sin², спад до sustain, медленное затухание, косинусный release).
+     */
+    private fun addVelvet(
+        out: DoubleArray, startSec: Double, freq: Double, durSec: Double, vol: Double,
+        attack: Double, decay: Double, sustain: Double, release: Double
+    ) {
+        val start = (startSec * SR).toInt()
+        val n = (durSec * SR).toInt()
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            var env = when {
+                t < attack -> sin(0.5 * PI * (t / attack)).let { it * it }
+                t < attack + decay -> 1.0 - (1.0 - sustain) * smooth((t - attack) / decay)
+                else -> sustain * exp(-0.9 * (t - attack - decay))
+            }
+            if (t > durSec - release) {
+                env *= 0.5 * (1.0 + cos(PI * (t - (durSec - release)) / release))
+            }
+            val w = sin(TWO_PI * freq * t) +
+                0.55 * sin(TWO_PI * freq * 1.002 * t) +
+                0.22 * triangleWave(TWO_PI * freq * 0.5 * t)
+            out[idx] += vol * env * w
+        }
+    }
+
+    /** Глубокий бархатный «вздох»: тихий нижний тон и мягкая квинта, всё ниже ~900 Гц. */
+    private fun genVelvet(): DoubleArray {
+        val buf = DoubleArray((2.2 * SR).toInt())
+        addVelvet(buf, 0.00, 146.83, 1.9, 0.55, 0.16, 0.35, 0.55, 0.95)   // D3
+        addVelvet(buf, 0.03, 220.00, 1.8, 0.42, 0.20, 0.35, 0.50, 0.95)   // A3
+        addVelvet(buf, 0.10, 293.66, 1.5, 0.22, 0.24, 0.30, 0.45, 0.85)   // D4
+        val r = reverb(buf, 0.40, 1.0, 0.78)
+        softLowpass(r, 900.0)
+        return r
+    }
+
+    /**
+     * Связь спутник - радар (цикл 3.2 с, как в анимации): мягкий разгон при отправке,
+     * три тихих «пакета», приход в центр радара и спокойный ответ. Без высоких частот.
+     */
+    private fun genGpsLink(): DoubleArray {
+        val buf = DoubleArray((3.4 * SR).toInt())
+        addVelvet(buf, 0.00, 174.61, 1.3, 0.40, 0.30, 0.30, 0.50, 0.70)   // F3: старт
+        addVelvet(buf, 0.10, 261.63, 0.5, 0.10, 0.04, 0.10, 0.50, 0.30)   // пакеты
+        addVelvet(buf, 0.32, 329.63, 0.5, 0.10, 0.04, 0.10, 0.50, 0.30)
+        addVelvet(buf, 0.54, 392.00, 0.5, 0.10, 0.04, 0.10, 0.50, 0.30)
+        addVelvet(buf, 1.22, 196.00, 1.5, 0.34, 0.06, 0.25, 0.45, 0.90)   // приход в центр
+        addVelvet(buf, 1.24, 293.66, 1.3, 0.20, 0.06, 0.25, 0.45, 0.80)
+        addVelvet(buf, 1.92, 246.94, 1.2, 0.14, 0.10, 0.25, 0.45, 0.80)   // ответ
+        val r = reverb(buf, 0.45, 1.1, 0.80)
+        softLowpass(r, 1100.0)
+        return r
+    }
+
+    /** Мелодичное мягкое арпеджио (пентатоника G): синус и треугольник, фильтр срезает верх. */
+    private fun genShareChime(): DoubleArray {
+        val buf = DoubleArray((2.0 * SR).toInt())
+        val notes = doubleArrayOf(392.00, 493.88, 587.33, 783.99)           // G4 B4 D5 G5
+        for (k in notes.indices) {
+            addVelvet(buf, 0.11 * k, notes[k], 1.2, 0.34 / (1.0 + 0.2 * k), 0.025, 0.12, 0.50, 0.70)
+        }
+        val r = reverb(buf, 0.40, 1.0, 0.78)
+        softLowpass(r, 2400.0)
         return r
     }
 

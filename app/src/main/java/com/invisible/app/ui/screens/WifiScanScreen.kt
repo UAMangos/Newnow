@@ -38,7 +38,7 @@ import com.invisible.app.ui.components.SignalBars
 import com.invisible.app.ui.components.signalColor
 import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.CaptionStyle
-import com.invisible.app.ui.theme.NeonMagenta
+import com.invisible.app.ui.theme.NeonCyan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -49,14 +49,14 @@ fun WifiScanScreen(onBack: () -> Unit) {
     ScreenScaffold(
         title = "Сканирование Wi-Fi",
         onBack = onBack,
-        accent = NeonMagenta,
+        accent = NeonCyan,
         titleSize = 20.sp,
         titleGap = 16.dp
     ) {
         PermissionGate(
             permissions = WifiTools.requiredPermissions(),
             rationale = "Чтобы найти ближайшие сети, Android требует разрешение на геолокацию (и «Устройства поблизости» на Android 13+). Данные никуда не отправляются.",
-            accent = NeonMagenta
+            accent = NeonCyan
         ) {
             ScanContent()
         }
@@ -92,9 +92,9 @@ private fun ScanContent() {
     }
 
     // стилизованное распространение радиоволн от источника
-    RadioWaveSource(active = true, color = NeonMagenta)
+    RadioWaveSource(active = true, color = NeonCyan)
 
-    NeonButton(if (scanning) "Идёт поиск…" else "Сканировать ещё раз", NeonMagenta, Modifier.fillMaxWidth()) {
+    NeonButton(if (scanning) "Идёт поиск…" else "Сканировать ещё раз", NeonCyan, Modifier.fillMaxWidth()) {
         if (!scanning) {
             AudioEngine.click()
             scanKey++
@@ -103,8 +103,8 @@ private fun ScanContent() {
     notice?.let { HintText(it) }
 
     if (nets.isNotEmpty()) {
-        NeonCard(NeonMagenta) {
-            SectionTitle("Найдено сетей: ${nets.size}", NeonMagenta)
+        NeonCard(NeonCyan) {
+            SectionTitle("Найдено сетей: ${nets.size}", NeonCyan)
             HintText("Отсортировано по уровню сигнала. Расстояние и тип устройства: оценка.")
             nets.forEach { n -> NetRow(n) }
         }

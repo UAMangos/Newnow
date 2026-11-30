@@ -1,6 +1,5 @@
 package com.invisible.app.ui.screens
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,33 +8,25 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.components.NeonBackground
 import com.invisible.app.ui.components.NeonCanvas
-import com.invisible.app.ui.theme.BodyStyle
-import com.invisible.app.ui.theme.NeonCyan
-import com.invisible.app.ui.theme.NeonMagenta
 import com.invisible.app.ui.theme.neonColor
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -46,6 +37,8 @@ import kotlin.math.sqrt
 
 private const val SPHERE_POINTS = 280
 private const val BEAT_MS = 1400
+private const val SPLASH_TOTAL_MS = 60_000L
+private const val SKIP_AFTER_MS = 10_000L
 
 private fun beat(p: Float, center: Float, width: Float): Float {
     val d = (p - center) / width
@@ -59,7 +52,7 @@ private fun waveProgress(phase: Float, hit: Float, life: Float): Float {
 }
 
 /**
- * Заставка 5 секунд: вращающийся объёмный шар из точек и линий.
+ * Заставка 60 секунд (пропуск нажатием после 10-й секунды): вращающийся объёмный шар из точек и линий.
  * Шар «дышит»: многослойное мягкое свечение медленно перетекает между полутонами,
  * поверх дыхания идут два мягких удара сердца, по экрану расходятся плавные волны.
  */
@@ -91,20 +84,24 @@ fun SplashScreen(onFinished: () -> Unit) {
         animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "breath"
     )
-    val dots by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart),
-        label = "dots"
-    )
-    val progress = remember { Animatable(0f) }
+    // защита от двойного вызова (тап + конец таймера)
+    var done by remember { mutableStateOf(false) }
+    val finish: () -> Unit = {
+        if (!done) {
+            done = true
+            onFinished()
+        }
+    }
+    // до 10-й секунды нажатия игнорируются, потом экран можно пропустить
+    var canSkip by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(5000, easing = LinearEasing))
+        delay(SKIP_AFTER_MS)
+        canSkip = true
     }
     LaunchedEffect(Unit) {
-        delay(5000)
-        onFinished()
+        delay(SPLASH_TOTAL_MS)
+        finish()
     }
     LaunchedEffect(Unit) {
         delay(110)
@@ -139,8 +136,14 @@ fun SplashScreen(onFinished: () -> Unit) {
         list
     }
 
-    Box(Modifier.fillMaxSize()) {
-        NeonBackground(grid = true)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(canSkip) {
+                if (canSkip) detectTapGestures { finish() }
+            }
+    ) {
+        NeonBackground()
 
         NeonCanvas(Modifier.fillMaxSize(), 20.dp) { glow ->
             val b1 = beat(phase, 0.10f, 0.070f)
@@ -252,42 +255,6 @@ fun SplashScreen(onFinished: () -> Unit) {
                         lerp(col, Color.White, 0.55f * d + 0.2f * intensity),
                         r.dp.toPx(),
                         Offset(px[i], py[i])
-                    )
-                }
-            }
-        }
-
-        // Название и индикатор загрузки
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 56.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "инициализация" + ".".repeat(dots.toInt().coerceIn(0, 3)),
-                style = BodyStyle.copy(color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, letterSpacing = 3.sp),
-                modifier = Modifier.padding(bottom = 18.dp)
-            )
-            NeonCanvas(Modifier.width(240.dp).height(14.dp), 8.dp) { glow ->
-                val h = size.height
-                val w = size.width
-                drawLine(
-                    Color.White.copy(alpha = 0.12f),
-                    Offset(0f, h / 2f),
-                    Offset(w, h / 2f),
-                    3.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                val x = w * progress.value
-                if (x > 1f) {
-                    drawLine(
-                        Brush.horizontalGradient(listOf(NeonCyan, NeonMagenta), startX = 0f, endX = w),
-                        Offset(0f, h / 2f),
-                        Offset(x, h / 2f),
-                        (if (glow) 8f else 3f).dp.toPx(),
-                        cap = StrokeCap.Round
                     )
                 }
             }
