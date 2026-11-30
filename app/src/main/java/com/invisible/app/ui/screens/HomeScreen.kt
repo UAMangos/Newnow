@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -145,7 +146,7 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                         NeonTile("GPS", "координаты · сонар", 3, phase, 0.60f, side) { onNavigate("gps") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        NeonTile("Сотовая станция", "сигнал · дистанция", 4, phase, 0.80f, side) { onNavigate("cellular") }
+                        NeonTile("SOTA", "сигнал · дистанция", 4, phase, 0.80f, side) { onNavigate("cellular") }
                         NeonTile("Погода", "небо · что надеть", 5, phase, 0.90f, side) { onNavigate("weather") }
                     }
                 }
@@ -205,8 +206,20 @@ private fun NeonTile(
     val haptic = LocalHapticFeedback.current
     val ripple = remember { Animatable(0f) }
 
+    val interaction = remember { MutableInteractionSource() }
+    val touching by interaction.collectIsPressedAsState()
+    val down = pressed || touching
+
+    // 0 = плитка выпуклая, 1 = продавлена
+    val press by animateFloatAsState(
+        targetValue = if (down) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+        label = "tilePress"
+    )
+    val depthDp = 9.dp
+
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
+        targetValue = if (pressed) 0.92f else if (touching) 0.96f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "tileScale"
     )
@@ -234,7 +247,7 @@ private fun NeonTile(
                 scaleY = scale
             }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null
             ) {
                 if (!pressed) {
@@ -251,18 +264,49 @@ private fun NeonTile(
     ) {
         NeonCanvas(Modifier.size(side), 18.dp) { glow ->
             val inset = 10.dp.toPx()
-            val tl = Offset(inset, inset)
-            val sz = Size(size.width - inset * 2, size.height - inset * 2)
+            val depth = depthDp.toPx()
+            // лицевая грань: при нажатии уходит вниз (до 85% толщины), тень и боковина сжимаются
+            val sink = depth * 0.85f * press
+            val faceH = size.height - inset * 2 - depth
+            val tl = Offset(inset, inset + sink)
+            val sz = Size(size.width - inset * 2, faceH)
             val cr = CornerRadius(26.dp.toPx())
-            val ctr = Offset(size.width / 2f, size.height * 0.40f)
+            val ctr = Offset(size.width / 2f, tl.y + faceH * 0.42f)
             val iconS = size.minDimension * 0.30f
+            val faceBottom = tl.y + faceH
 
             if (glow) {
-                drawRoundRect(shown.copy(alpha = 0.60f), tl, sz, cr, style = Stroke(12.dp.toPx()))
+                drawRoundRect(shown.copy(alpha = 0.60f - 0.25f * press), tl, sz, cr, style = Stroke(12.dp.toPx()))
                 drawRoundRect(shown.copy(alpha = 0.20f + 0.55f * flash), tl, sz, cr)
                 drawTileIcon(kind, shown, ctr, iconS, 10.dp.toPx())
             } else {
-                // стеклянная заливка с переходом между двумя неоновыми цветами
+                // 1) тень на фоне под плиткой (при нажатии становится ближе и слабее)
+                val shadowA = 0.60f - 0.30f * press
+                val shadowDy = 6.dp.toPx() - 3.dp.toPx() * press
+                drawRoundRect(
+                    Color.Black.copy(alpha = shadowA * 0.55f),
+                    Offset(inset - 3.dp.toPx(), inset + depth + shadowDy + 2.dp.toPx()),
+                    Size(sz.width + 6.dp.toPx(), faceH),
+                    cr
+                )
+                drawRoundRect(
+                    Color.Black.copy(alpha = shadowA),
+                    Offset(inset + 1.dp.toPx(), inset + depth + shadowDy),
+                    Size(sz.width - 2.dp.toPx(), faceH),
+                    cr
+                )
+                // 2) боковина-«толщина» плитки: тёмный оттенок цвета плитки
+                drawRoundRect(
+                    Brush.verticalGradient(
+                        listOf(lerp(shown, Color.Black, 0.55f), lerp(shown, Color.Black, 0.82f)),
+                        startY = inset + depth,
+                        endY = inset + depth + faceH
+                    ),
+                    Offset(inset, inset + depth), sz, cr
+                )
+                // 3) непрозрачная основа лицевой грани, чтобы боковина не просвечивала
+                drawRoundRect(lerp(Color(0xFF0A0F22), shown, 0.14f), tl, sz, cr)
+                // 4) стеклянная заливка с переходом между двумя неоновыми цветами
                 drawRoundRect(
                     Brush.linearGradient(
                         listOf(
@@ -274,7 +318,19 @@ private fun NeonTile(
                     ),
                     tl, sz, cr
                 )
-                // яркая рамка с переливом
+                // 5) объём грани: светлый блик сверху, затемнение к нижней кромке (меньше при нажатии)
+                drawRoundRect(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.30f * (1f - 0.6f * press)),
+                        0.45f to Color.Transparent,
+                        0.62f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.34f),
+                        startY = tl.y,
+                        endY = faceBottom
+                    ),
+                    tl, sz, cr
+                )
+                // 6) яркая рамка с переливом
                 drawRoundRect(
                     Brush.linearGradient(
                         listOf(shown, accent, shown),
@@ -283,11 +339,25 @@ private fun NeonTile(
                     ),
                     tl, sz, cr, style = Stroke(3.dp.toPx())
                 )
+                // 7) подсветка верхней грани: тонкая светлая кромка только сверху
+                drawRoundRect(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.90f * (1f - 0.5f * press)),
+                        0.30f to Color.White.copy(alpha = 0.15f),
+                        0.50f to Color.Transparent,
+                        startY = tl.y,
+                        endY = faceBottom
+                    ),
+                    Offset(tl.x + 1.5.dp.toPx(), tl.y + 1.5.dp.toPx()),
+                    Size(sz.width - 3.dp.toPx(), sz.height - 3.dp.toPx()),
+                    CornerRadius(cr.x - 1.5.dp.toPx()),
+                    style = Stroke(1.6.dp.toPx())
+                )
                 drawTileIcon(kind, shown, ctr, iconS, 4.5.dp.toPx())
                 drawTileIcon(kind, Color.White.copy(alpha = 0.92f), ctr, iconS, 1.7.dp.toPx())
             }
 
-            // бегущий огонёк по периметру плитки
+            // бегущий огонёк по периметру плитки: почти невидимый (alpha 0.12-0.18)
             val path = Path().apply {
                 addRoundRect(RoundRect(tl.x, tl.y, tl.x + sz.width, tl.y + sz.height, cr))
             }
@@ -296,7 +366,7 @@ private fun NeonTile(
             val len = pm.length
             val seg = len * 0.20f
             val start = runPhase * len
-            val spot = lerp(shown, Color.White, 0.75f)
+            val spot = lerp(shown, Color.White, 0.75f).copy(alpha = if (glow) 0.12f else 0.16f)
             val sw = if (glow) 10.dp.toPx() else 4.dp.toPx()
             val piece = Path()
             if (start + seg <= len) {
@@ -316,7 +386,7 @@ private fun NeonTile(
                 drawCircle(
                     NeonGreen.copy(alpha = (1f - rp) * 0.9f),
                     rp * size.maxDimension * 0.85f,
-                    Offset(size.width / 2f, size.height / 2f),
+                    Offset(size.width / 2f, tl.y + faceH / 2f),
                     style = Stroke(5.dp.toPx() * (1f - rp) + 1.dp.toPx())
                 )
             }
@@ -325,7 +395,8 @@ private fun NeonTile(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp, start = 14.dp, end = 14.dp),
+                .graphicsLayer { translationY = depthDp.toPx() * 0.85f * press }
+                .padding(bottom = 28.dp, start = 14.dp, end = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(

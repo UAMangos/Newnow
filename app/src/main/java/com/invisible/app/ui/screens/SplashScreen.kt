@@ -38,7 +38,11 @@ import kotlin.math.sqrt
 private const val SPHERE_POINTS = 280
 private const val BEAT_MS = 1400
 private const val SPLASH_TOTAL_MS = 60_000L
-private const val SKIP_AFTER_MS = 10_000L
+private const val SKIP_AFTER_MS = 7_000L
+private const val SOUND_FADE_MS = 900L
+
+/** Линии между соседними точками шара (каркас). Только они остались прямыми линиями на заставке. */
+private const val SHOW_SPHERE_LINES = true
 
 private fun beat(p: Float, center: Float, width: Float): Float {
     val d = (p - center) / width
@@ -52,7 +56,7 @@ private fun waveProgress(phase: Float, hit: Float, life: Float): Float {
 }
 
 /**
- * Заставка 60 секунд (пропуск нажатием после 10-й секунды): вращающийся объёмный шар из точек и линий.
+ * Заставка до 60 секунд (после 7-й секунды нажатие в любом месте переводит на главный экран): вращающийся объёмный шар из точек и линий.
  * Шар «дышит»: многослойное мягкое свечение медленно перетекает между полутонами,
  * поверх дыхания идут два мягких удара сердца, по экрану расходятся плавные волны.
  */
@@ -89,10 +93,12 @@ fun SplashScreen(onFinished: () -> Unit) {
     val finish: () -> Unit = {
         if (!done) {
             done = true
+            // сердцебиение больше не запускается, а уже звучащее плавно затухает
+            AudioEngine.fadeOutSplash(SOUND_FADE_MS)
             onFinished()
         }
     }
-    // до 10-й секунды нажатия игнорируются, потом экран можно пропустить
+    // до 7-й секунды нажатия игнорируются, потом экран можно пропустить
     var canSkip by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -105,7 +111,7 @@ fun SplashScreen(onFinished: () -> Unit) {
     }
     LaunchedEffect(Unit) {
         delay(110)
-        while (true) {
+        while (!done) {
             AudioEngine.heartbeat()
             delay(BEAT_MS.toLong())
         }
@@ -143,7 +149,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                 if (canSkip) detectTapGestures { finish() }
             }
     ) {
-        NeonBackground()
+        NeonBackground(grid = false) // без сетки и горизонта под шаром
 
         NeonCanvas(Modifier.fillMaxSize(), 20.dp) { glow ->
             val b1 = beat(phase, 0.10f, 0.070f)
@@ -228,7 +234,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             )
 
             // линии между соседними точками
-            for (e in edges) {
+            if (SHOW_SPHERE_LINES) for (e in edges) {
                 val a = e[0]
                 val b = e[1]
                 val depth = (pd[a] + pd[b]) / 2f

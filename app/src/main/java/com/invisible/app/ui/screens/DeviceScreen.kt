@@ -1,13 +1,16 @@
 package com.invisible.app.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.setValue
-import com.invisible.app.ui.theme.NeonAmber
 import androidx.compose.ui.platform.LocalContext
 import com.invisible.app.data.model.DeviceInfo
 import com.invisible.app.data.system.DeviceManager
@@ -26,21 +29,55 @@ import com.invisible.app.ui.theme.NeonRed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 private fun NeonSpeedText(bps: Double?): String = NetSpeedMonitor.format(bps)
 
 private fun fmt1(v: Double): String = String.format(Locale.US, "%.1f", v)
 
+private const val CYCLES_UNSUPPORTED = "Не поддерживается устройством"
+
+/**
+ * Циклы заряда батареи.
+ *  - Android 14+: EXTRA_CYCLE_COUNT из ACTION_BATTERY_CHANGED.
+ *  - Ниже (и если система на 14+ ничего не отдала): файлы ядра cycle_count.
+ *  - Иначе null (экран покажет «Не поддерживается устройством»).
+ * Значения <= 0 считаем «не отдаётся»: многие прошивки пишут туда 0 или -1 как заглушку.
+ */
+private fun readCycleCount(context: Context): Int? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val intent = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val c = intent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) ?: -1
+        if (c > 0) return c
+    }
+    val paths = listOf(
+        "/sys/class/power_supply/battery/cycle_count",
+        "/sys/class/power_supply/bms/cycle_count"
+    )
+    for (p in paths) {
+        val v = runCatching { File(p).readText().trim().toInt() }.getOrNull()
+        if (v != null && v > 0) return v
+    }
+    return null
+}
+
 @Composable
 fun DeviceScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var info by remember { mutableStateOf<DeviceInfo?>(null) }
+    var cycleText by remember { mutableStateOf(CYCLES_UNSUPPORTED) }
 
     // Обновляем данные каждые 2 секунды, пока экран открыт
     LaunchedEffect(Unit) {
         while (true) {
-            info = withContext(Dispatchers.Default) { DeviceManager.read(context) }
+            val (read, cycles) = withContext(Dispatchers.Default) {
+                DeviceManager.read(context) to readCycleCount(context)
+            }
+            info = read
+            cycleText = cycles?.toString() ?: CYCLES_UNSUPPORTED
             delay(2000)
         }
     }
@@ -96,31 +133,7 @@ fun DeviceScreen(onBack: () -> Unit) {
                     "Нагрев",
                     d.batteryTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
                 )
-                InfoRow(
-                    "Циклы зарядки",
-                    d.batteryCycles?.toString() ?: "недоступно"
-                )
-                InfoRow(
-                    "Сила тока",
-                    d.currentMa?.let {
-                        when {
-                            it > 0 -> "+$it мА (зарядка)"
-                            it < 0 -> "−${-it} мА (разряд)"
-                            else -> "0 мА"
-                        }
-                    } ?: "недоступно",
-                    when {
-                        (d.currentMa ?: 0) > 0 -> NeonGreen
-                        (d.currentMa ?: 0) < 0 -> NeonAmber
-                        else -> Color.White
-                    }
-                )
-                InfoRow("Текущая ёмкость", d.chargeNowMah?.let { "$it мАч" } ?: "недоступно")
-                InfoRow(
-                    "Полная ёмкость (расчёт)",
-                    d.fullEstimateMah?.let { "≈ $it мАч" } ?: "недоступно"
-                )
-                InfoRow("Проектная ёмкость", d.designMah?.let { "$it мАч" } ?: "недоступно")
+                InfoRow("Циклы заряда", cycleText)
                 if (d.fullEstimateMah != null && d.designMah != null && d.designMah > 0) {
                     val health = (d.fullEstimateMah * 100 / d.designMah).coerceIn(0, 100)
                     InfoRow("Состояние (оценка)", "≈ $health %")
