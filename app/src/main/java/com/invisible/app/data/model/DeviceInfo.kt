@@ -11,11 +11,9 @@ data class DeviceInfo(
     val ramTotalMb: Long,
     val storageUsedGb: Double,
     val storageTotalGb: Double,
-    val cpuTempC: Float?,
     val batteryTempC: Float?,
     val batteryPercent: Int,
     val charging: Boolean,
-    val batteryCycles: Int?,
     /** Ток батареи в мА: «+» идёт зарядка, «−» идёт разряд. null, если система не отдаёт. */
     val currentMa: Int? = null,
     /** Текущий накопленный заряд (CHARGE_COUNTER), мАч. */

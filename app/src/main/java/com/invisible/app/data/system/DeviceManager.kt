@@ -11,7 +11,6 @@ import android.os.StatFs
 import android.provider.Settings
 import com.invisible.app.data.model.DeviceInfo
 import com.invisible.app.util.DeviceNameMapper
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -92,16 +91,34 @@ object DeviceManager {
             ramTotalMb = ramTotal,
             storageUsedGb = stUsed,
             storageTotalGb = stTotal,
-            cpuTempC = readCpuTemp(),
             batteryTempC = batteryTemp,
             batteryPercent = percent,
             charging = charging,
-            batteryCycles = readBatteryCycles(bat),
             currentMa = metrics.currentMa,
             chargeNowMah = metrics.chargeNowMah,
             fullEstimateMah = metrics.fullEstimateMah,
             designMah = metrics.designMah
         )
+    }
+
+    /** Проектная ёмкость не меняется, поэтому скрытый PowerProfile читаем один раз. */
+    @Volatile
+    private var designMahCache: Int? = null
+
+    @Volatile
+    private var designMahRead = false
+
+    private fun designCapacityMah(context: Context): Int? {
+        if (designMahRead) return designMahCache
+        val v = runCatching {
+            val cls = Class.forName("com.android.internal.os.PowerProfile")
+            val obj = cls.getConstructor(Context::class.java).newInstance(context.applicationContext)
+            val cap = cls.getMethod("getBatteryCapacity").invoke(obj) as Double
+            if (cap > 100.0) cap.roundToInt() else null
+        }.getOrNull()
+        designMahCache = v
+        designMahRead = true
+        return v
     }
 
     private class BatteryMetrics(
@@ -139,12 +156,7 @@ object DeviceManager {
             else (if (raw >= 20_000L) raw / 1000L else raw).toInt()
         }.getOrNull()
 
-        val designMah = runCatching {
-            val cls = Class.forName("com.android.internal.os.PowerProfile")
-            val obj = cls.getConstructor(Context::class.java).newInstance(context)
-            val v = cls.getMethod("getBatteryCapacity").invoke(obj) as Double
-            if (v > 100.0) v.roundToInt() else null
-        }.getOrNull()
+        val designMah = designCapacityMah(context)
 
         val fullEstimate = if (chargeNowMah != null && percent in 5..100) {
             (chargeNowMah * 100.0 / percent).roundToInt()
@@ -153,36 +165,5 @@ object DeviceManager {
         }
 
         return BatteryMetrics(currentMa, chargeNowMah, fullEstimate, designMah)
-    }
-
-    /** Число циклов зарядки: из системы (Android 14+) или из файлов батареи, если доступны. */
-    private fun readBatteryCycles(bat: Intent?): Int? {
-        if (Build.VERSION.SDK_INT >= 34 && bat != null) {
-            val c = bat.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)
-            if (c > 0) return c
-        }
-        val paths = listOf(
-            "/sys/class/power_supply/battery/cycle_count",
-            "/sys/class/power_supply/battery/battery_cycle"
-        )
-        for (p in paths) {
-            val v = runCatching { File(p).readText().trim().toInt() }.getOrNull()
-            if (v != null && v > 0) return v
-        }
-        return null
-    }
-
-    /** Температура процессора из термальных зон, если доступна. */
-    private fun readCpuTemp(): Float? {
-        for (z in 0..40) {
-            val base = File("/sys/class/thermal/thermal_zone$z")
-            val type = runCatching { File(base, "type").readText().trim().lowercase() }.getOrNull() ?: continue
-            if (type.contains("cpu") || type.contains("soc") || type.contains("tsens")) {
-                val raw = runCatching { File(base, "temp").readText().trim().toFloat() }.getOrNull() ?: continue
-                val t = if (raw > 1000f) raw / 1000f else raw
-                if (t in 1f..150f) return t
-            }
-        }
-        return null
     }
 }
