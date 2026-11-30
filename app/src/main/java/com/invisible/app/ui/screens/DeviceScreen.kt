@@ -9,13 +9,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,7 +55,7 @@ private fun NeonSpeedText(bps: Double?): String = NetSpeedMonitor.format(bps)
 
 private fun fmt1(v: Double): String = String.format(Locale.US, "%.1f", v)
 
-private const val CYCLES_HIDDEN = "Скрыто системой Android"
+private const val CYCLES_HIDDEN = "Скрыто системой"
 
 /**
  * Циклы заряда батареи. Проверяем по порядку:
@@ -61,7 +64,7 @@ private const val CYCLES_HIDDEN = "Скрыто системой Android"
  *     в публичном SDK её может не быть, тогда шаг тихо пропускается);
  *  3) файлы ядра cycle_count (battery, bms, max170xx_battery).
  * Значения <= 0 считаем «не отдаётся»: многие прошивки пишут 0 или -1 как заглушку.
- * Если все пути закрыты системой — null (экран покажет «Скрыто системой Android»).
+ * Если все пути закрыты системой — null (экран покажет «Скрыто системой»).
  */
 private fun readCycleCount(context: Context): Int? {
     // 1) Intent (Android 14+)
@@ -183,86 +186,98 @@ fun DeviceScreen(onBack: () -> Unit) {
         NetSpeedMonitor.flow(context).collect { speed = it }
     }
 
-    ScreenScaffold(title = "Мой телефон", onBack = onBack, accent = NeonCyan) {
+    // Заголовок внутри экрана убран (пустой title), все 5 виджетов идут одним столбцом
+    val scrollState = rememberScrollState()
+    ScreenScaffold(title = "", onBack = onBack, accent = NeonCyan) {
         val d = info
         if (d == null) {
             HintText("Загрузка…")
         } else {
-            Column(
-                Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // 1. Устройство (без строки «Ядер»)
-                CCard(NeonCyan, Modifier.fillMaxWidth()) {
-                    CTitle("Устройство")
-                    CRow("Имя устройства", d.deviceName)
-                    CRow(
-                        "Модель",
-                        if (d.modelFriendly != null) "${d.modelFriendly} (${d.modelCode})" else d.modelCode
-                    )
-                    CRow("Производитель", d.manufacturer)
-                    CRow("Процессор", d.processor)
+            // Прокрутка включается только если высота ограничена: вложенный scroll внутри
+            // уже прокручиваемого контейнера иначе роняет приложение
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val scrollModifier = if (constraints.hasBoundedHeight) {
+                    Modifier.verticalScroll(scrollState)
+                } else {
+                    Modifier
                 }
-
-                // 2 + 3. Оперативная и внутренняя память рядом, «Всего» первой строкой
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(scrollModifier),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    CCard(NeonMagenta, Modifier.weight(1f)) {
-                        CTitle("Оперативная", NeonMagenta)
+                    // 1. Устройство
+                    CCard(NeonCyan, Modifier.fillMaxWidth()) {
+                        CTitle("Устройство")
+                        CRow("Имя устройства", d.deviceName)
+                        CRow(
+                            "Модель",
+                            if (d.modelFriendly != null) "${d.modelFriendly} (${d.modelCode})" else d.modelCode
+                        )
+                        CRow("Производитель", d.manufacturer)
+                        CRow("Процессор", d.processor)
+                    }
+
+                    // 2. Оперативная память
+                    CCard(NeonMagenta, Modifier.fillMaxWidth()) {
+                        CTitle("Оперативная память", NeonMagenta)
                         val frac = if (d.ramTotalMb > 0) d.ramUsedMb.toFloat() / d.ramTotalMb else 0f
                         CBar(frac, NeonMagenta)
                         CRow("Всего", "${fmt1(d.ramTotalMb / 1024.0)} ГБ")
                         CRow("Занято", "${fmt1(d.ramUsedMb / 1024.0)} ГБ")
                         CRow("Свободно", "${fmt1((d.ramTotalMb - d.ramUsedMb) / 1024.0)} ГБ")
                     }
-                    CCard(NeonGreen, Modifier.weight(1f)) {
-                        CTitle("Внутренняя", NeonGreen)
+
+                    // 3. Внутренняя память
+                    CCard(NeonGreen, Modifier.fillMaxWidth()) {
+                        CTitle("Внутренняя память", NeonGreen)
                         val frac = if (d.storageTotalGb > 0) (d.storageUsedGb / d.storageTotalGb).toFloat() else 0f
                         CBar(frac, NeonGreen)
                         CRow("Всего", "${fmt1(d.storageTotalGb)} ГБ")
                         CRow("Занято", "${fmt1(d.storageUsedGb)} ГБ")
                         CRow("Свободно", "${fmt1(d.storageTotalGb - d.storageUsedGb)} ГБ")
                     }
-                }
 
-                // 4. Батарея
-                CCard(NeonCyan, Modifier.fillMaxWidth()) {
-                    CTitle("Батарея")
-                    CBar(d.batteryPercent / 100f, if (d.batteryPercent <= 20) NeonRed else NeonCyan)
-                    CRow(
-                        "Заряд",
-                        "${d.batteryPercent}%" + if (d.charging) " (заряжается)" else ""
-                    )
-                    CRow(
-                        "Нагрев",
-                        d.batteryTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
-                    )
-                    CRow("Циклы заряда", cycleText)
-                    if (d.fullEstimateMah != null && d.designMah != null && d.designMah > 0) {
-                        val health = (d.fullEstimateMah * 100 / d.designMah).coerceIn(0, 100)
-                        CRow("Состояние (оценка)", "≈ $health %")
-                    }
-                }
-
-                // 5. Скорость интернета, «Подключение» первой строкой
-                CCard(NeonGreen, Modifier.fillMaxWidth()) {
-                    CTitle("Скорость интернета", NeonGreen)
-                    val sp = speed
-                    if (sp == null) {
-                        HintText("Измеряю…")
-                    } else {
-                        val linkDown = sp.linkDownKbps
-                        val frac = if (sp.downBps != null && linkDown != null && linkDown > 0) {
-                            (sp.downBps / 1000.0 / linkDown).toFloat()
-                        } else {
-                            0f
+                    // 4. Батарея
+                    CCard(NeonCyan, Modifier.fillMaxWidth()) {
+                        CTitle("Батарея")
+                        CBar(d.batteryPercent / 100f, if (d.batteryPercent <= 20) NeonRed else NeonCyan)
+                        CRow(
+                            "Заряд",
+                            "${d.batteryPercent}%" + if (d.charging) " (заряжается)" else ""
+                        )
+                        CRow(
+                            "Нагрев",
+                            d.batteryTempC?.let { "${fmt1(it.toDouble())} °C" } ?: "недоступно"
+                        )
+                        CRow("Циклы заряда", cycleText)
+                        val fullMah = d.fullEstimateMah
+                        val designMah = d.designMah
+                        if (fullMah != null && designMah != null && designMah > 0) {
+                            val health = (fullMah * 100 / designMah).toInt().coerceIn(0, 100)
+                            CRow("Состояние (оценка)", "≈ $health %")
                         }
-                        CBar(frac, NeonGreen)
-                        CRow("Подключение", sp.transport)
-                        CRow("Загрузка ↓", NeonSpeedText(sp.downBps), NeonGreen)
-                        CRow("Отдача ↑", NeonSpeedText(sp.upBps), NeonCyan)
+                    }
+
+                    // 5. Скорость интернета, «Подключение» первой строкой
+                    CCard(NeonGreen, Modifier.fillMaxWidth()) {
+                        CTitle("Скорость интернета", NeonGreen)
+                        val sp = speed
+                        if (sp == null) {
+                            HintText("Измеряю…")
+                        } else {
+                            val linkDown = sp.linkDownKbps
+                            val frac = if (sp.downBps != null && linkDown != null && linkDown > 0) {
+                                (sp.downBps / 1000.0 / linkDown).toFloat()
+                            } else {
+                                0f
+                            }
+                            CBar(frac, NeonGreen)
+                            CRow("Подключение", sp.transport)
+                            CRow("Загрузка ↓", NeonSpeedText(sp.downBps), NeonGreen)
+                            CRow("Отдача ↑", NeonSpeedText(sp.upBps), NeonCyan)
+                        }
                     }
                 }
             }

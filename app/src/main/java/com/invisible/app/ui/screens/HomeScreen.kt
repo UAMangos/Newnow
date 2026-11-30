@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,13 @@ import kotlin.math.sin
 fun HomeScreen(onNavigate: (String) -> Unit) {
     var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
     val haptic = LocalHapticFeedback.current
+
+    // Спокойная ритмичная музыка главного экрана: стартует при открытии, плавно гаснет при уходе с экрана
+    DisposableEffect(Unit) {
+        AudioEngine.playHomeMusic()
+        onDispose { AudioEngine.stopHomeMusic() }
+    }
+
     val t = rememberInfiniteTransition(label = "cycle")
     val phase by t.animateFloat(
         initialValue = 0f,
@@ -111,7 +119,10 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                         .clickable {
                             soundOn = !soundOn
                             AudioEngine.enabled = soundOn
-                            if (soundOn) AudioEngine.click()
+                            if (soundOn) {
+                                AudioEngine.click()
+                                AudioEngine.playHomeMusic() // «Звук: ВКЛ» возвращает музыку
+                            }
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
@@ -216,7 +227,7 @@ private fun NeonTile(
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
         label = "tilePress"
     )
-    val depthDp = 9.dp
+    val depthDp = 16.dp
 
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else if (touching) 0.96f else 1f,
@@ -265,8 +276,8 @@ private fun NeonTile(
         NeonCanvas(Modifier.size(side), 18.dp) { glow ->
             val inset = 10.dp.toPx()
             val depth = depthDp.toPx()
-            // лицевая грань: при нажатии уходит вниз (до 85% толщины), тень и боковина сжимаются
-            val sink = depth * 0.85f * press
+            // лицевая грань: при нажатии уходит вниз (до 90% толщины), тень и боковина сжимаются
+            val sink = depth * 0.90f * press
             val faceH = size.height - inset * 2 - depth
             val tl = Offset(inset, inset + sink)
             val sz = Size(size.width - inset * 2, faceH)
@@ -280,79 +291,147 @@ private fun NeonTile(
                 drawRoundRect(shown.copy(alpha = 0.20f + 0.55f * flash), tl, sz, cr)
                 drawTileIcon(kind, shown, ctr, iconS, 10.dp.toPx())
             } else {
-                // 1) тень на фоне под плиткой (при нажатии становится ближе и слабее)
-                val shadowA = 0.60f - 0.30f * press
-                val shadowDy = 6.dp.toPx() - 3.dp.toPx() * press
+                val sh = 1f - 0.45f * press                       // тень слабее, когда клавиша продавлена
+                val shadowDy = 4.dp.toPx() - 2.dp.toPx() * press
+                val sideTop = inset + depth
+
+                // 1) мягкая многослойная тень на фоне под клавишей
+                for (k in 0 until 4) {
+                    val grow = (2f + 2.5f * k).dp.toPx()
+                    drawRoundRect(
+                        Color.Black.copy(alpha = (0.20f - 0.035f * k) * sh),
+                        Offset(inset - grow, sideTop + shadowDy - grow * 0.15f),
+                        Size(sz.width + grow * 2f, faceH + grow * 0.6f),
+                        CornerRadius(cr.x + grow)
+                    )
+                }
+                // 2) плотная контактная тень прямо под нижней кромкой
                 drawRoundRect(
-                    Color.Black.copy(alpha = shadowA * 0.55f),
-                    Offset(inset - 3.dp.toPx(), inset + depth + shadowDy + 2.dp.toPx()),
-                    Size(sz.width + 6.dp.toPx(), faceH),
-                    cr
-                )
-                drawRoundRect(
-                    Color.Black.copy(alpha = shadowA),
-                    Offset(inset + 1.dp.toPx(), inset + depth + shadowDy),
+                    Color.Black.copy(alpha = 0.75f * sh),
+                    Offset(inset + 1.dp.toPx(), sideTop + shadowDy),
                     Size(sz.width - 2.dp.toPx(), faceH),
                     cr
                 )
-                // 2) боковина-«толщина» плитки: тёмный оттенок цвета плитки
+                // 3) боковина-«толщина» клавиши: от цвета плитки к почти чёрному низу
                 drawRoundRect(
                     Brush.verticalGradient(
-                        listOf(lerp(shown, Color.Black, 0.55f), lerp(shown, Color.Black, 0.82f)),
-                        startY = inset + depth,
-                        endY = inset + depth + faceH
+                        listOf(lerp(shown, Color.Black, 0.40f), lerp(shown, Color.Black, 0.88f)),
+                        startY = sideTop,
+                        endY = sideTop + faceH
                     ),
-                    Offset(inset, inset + depth), sz, cr
+                    Offset(inset, sideTop), sz, cr
                 )
-                // 3) непрозрачная основа лицевой грани, чтобы боковина не просвечивала
-                drawRoundRect(lerp(Color(0xFF0A0F22), shown, 0.14f), tl, sz, cr)
-                // 4) стеклянная заливка с переходом между двумя неоновыми цветами
+                // 3b) блик на левом ребре боковины и тёмная нижняя кромка
+                drawRoundRect(
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.35f),
+                        0.35f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.55f),
+                        start = Offset(inset, sideTop),
+                        end = Offset(inset + sz.width, sideTop + faceH)
+                    ),
+                    Offset(inset, sideTop), sz, cr, style = Stroke(2.dp.toPx())
+                )
+                // 4) непрозрачная основа лицевой грани, чтобы боковина не просвечивала
+                drawRoundRect(lerp(Color(0xFF0A0F22), shown, 0.18f), tl, sz, cr)
+                // 5) стеклянная заливка с переходом между двумя неоновыми цветами
                 drawRoundRect(
                     Brush.linearGradient(
                         listOf(
-                            shown.copy(alpha = 0.30f + 0.45f * flash),
-                            accent.copy(alpha = 0.06f + 0.25f * flash)
+                            shown.copy(alpha = 0.34f + 0.45f * flash),
+                            accent.copy(alpha = 0.08f + 0.25f * flash)
                         ),
                         start = tl,
                         end = Offset(tl.x + sz.width, tl.y + sz.height)
                     ),
                     tl, sz, cr
                 )
-                // 5) объём грани: светлый блик сверху, затемнение к нижней кромке (меньше при нажатии)
+                // 6) выпуклость: световое пятно в левом верхнем углу (при нажатии гаснет)
+                drawRoundRect(
+                    Brush.radialGradient(
+                        0f to Color.White.copy(alpha = 0.42f * (1f - 0.7f * press)),
+                        0.55f to Color.White.copy(alpha = 0.08f),
+                        1f to Color.Transparent,
+                        center = Offset(tl.x + sz.width * 0.28f, tl.y + faceH * 0.22f),
+                        radius = sz.width * 0.85f
+                    ),
+                    tl, sz, cr
+                )
+                // 7) выпуклость: затемнение к правому нижнему углу и «губа» у нижней кромки
+                drawRoundRect(
+                    Brush.linearGradient(
+                        0f to Color.Transparent,
+                        0.45f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.40f),
+                        start = Offset(tl.x + sz.width * 0.25f, tl.y + faceH * 0.25f),
+                        end = Offset(tl.x + sz.width, tl.y + sz.height)
+                    ),
+                    tl, sz, cr
+                )
                 drawRoundRect(
                     Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.30f * (1f - 0.6f * press)),
-                        0.45f to Color.Transparent,
-                        0.62f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.34f),
+                        0f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.38f),
                         startY = tl.y,
                         endY = faceBottom
                     ),
                     tl, sz, cr
                 )
-                // 6) яркая рамка с переливом
+                // 8) рамка: светлая сверху-слева, цветная в середине, тёмная снизу-справа
                 drawRoundRect(
                     Brush.linearGradient(
-                        listOf(shown, accent, shown),
+                        listOf(
+                            lerp(shown, Color.White, 0.60f),
+                            shown,
+                            lerp(accent, Color.Black, 0.45f)
+                        ),
                         start = tl,
                         end = Offset(tl.x + sz.width, tl.y + sz.height)
                     ),
                     tl, sz, cr, style = Stroke(3.dp.toPx())
                 )
-                // 7) подсветка верхней грани: тонкая светлая кромка только сверху
+                // 9) фаска: яркий блик по верхней и левой кромке внутри рамки
                 drawRoundRect(
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.90f * (1f - 0.5f * press)),
-                        0.30f to Color.White.copy(alpha = 0.15f),
-                        0.50f to Color.Transparent,
-                        startY = tl.y,
-                        endY = faceBottom
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.95f * (1f - 0.6f * press)),
+                        0.35f to Color.White.copy(alpha = 0.12f),
+                        0.60f to Color.Transparent,
+                        start = tl,
+                        end = Offset(tl.x + sz.width, tl.y + sz.height)
                     ),
                     Offset(tl.x + 1.5.dp.toPx(), tl.y + 1.5.dp.toPx()),
                     Size(sz.width - 3.dp.toPx(), sz.height - 3.dp.toPx()),
                     CornerRadius(cr.x - 1.5.dp.toPx()),
-                    style = Stroke(1.6.dp.toPx())
+                    style = Stroke(1.8.dp.toPx())
                 )
+                // 10) фаска: тёмная внутренняя тень по нижней и правой кромке
+                drawRoundRect(
+                    Brush.linearGradient(
+                        0f to Color.Transparent,
+                        0.45f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.55f),
+                        start = tl,
+                        end = Offset(tl.x + sz.width, tl.y + sz.height)
+                    ),
+                    Offset(tl.x + 4.dp.toPx(), tl.y + 4.dp.toPx()),
+                    Size(sz.width - 8.dp.toPx(), sz.height - 8.dp.toPx()),
+                    CornerRadius(cr.x - 4.dp.toPx()),
+                    style = Stroke(2.dp.toPx())
+                )
+                // 11) продавливание: грань темнеет и получает внутреннюю тень сверху
+                if (press > 0.01f) {
+                    drawRoundRect(Color.Black.copy(alpha = 0.22f * press), tl, sz, cr)
+                    drawRoundRect(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.45f * press),
+                            0.25f to Color.Transparent,
+                            startY = tl.y,
+                            endY = faceBottom
+                        ),
+                        tl, sz, cr
+                    )
+                }
                 drawTileIcon(kind, shown, ctr, iconS, 4.5.dp.toPx())
                 drawTileIcon(kind, Color.White.copy(alpha = 0.92f), ctr, iconS, 1.7.dp.toPx())
             }
@@ -395,8 +474,8 @@ private fun NeonTile(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = depthDp.toPx() * 0.85f * press }
-                .padding(bottom = 28.dp, start = 14.dp, end = 14.dp),
+                .graphicsLayer { translationY = depthDp.toPx() * 0.90f * press }
+                .padding(bottom = 34.dp, start = 14.dp, end = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(

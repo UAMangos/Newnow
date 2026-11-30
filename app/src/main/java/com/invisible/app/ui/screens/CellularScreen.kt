@@ -68,6 +68,7 @@ import com.invisible.app.ui.theme.NeonAmber
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonGreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +96,10 @@ private const val SOTA_PERIOD_MS = SOTA_PULSE_MS + SOTA_PAUSE_MS
  * тоном «приём» внутри AudioEngine.dataTransfer() (~1.6 с).
  */
 private const val SOTA_RECV_MS = 1600f
+
+/** Ответный импульс телефона стартует через 0.4 с после касания и летит к вышке 2.4 с. */
+private const val SOTA_REPLY_MS = 2000f
+private const val SOTA_REPLY_DUR = 2400f
 
 @Composable
 fun CellularScreen(onBack: () -> Unit) {
@@ -150,7 +155,8 @@ private fun CellularContent() {
         operator = s?.operator.orEmpty(),
         color = CellAccent,
         modifier = Modifier.fillMaxWidth(),
-        onPulse = { AudioEngine.dataTransfer() }
+        onPulse = { AudioEngine.dataTransfer() },
+        onReply = { AudioEngine.playSotaReceive() }
     )
 
     if (s == null) {
@@ -271,7 +277,7 @@ private fun lastKnown(context: Context): Location? =
 // ============================================================================
 
 /**
- * Цикл 6 с: импульс 3 с + пауза 3 с.
+ * Цикл 6 с: импульс 3 с + пауза 3 с. Излучатель на вышке вращается непрерывно.
  * Импульс: звук dataTransfer() запускается вместе с волной, ~1.6 с — волна касается телефона:
  * телефон дрожит, на экране появляется название оператора (~2 с), затем экран плавно гаснет
  * и остаётся тёмным до следующего приёма.
@@ -282,7 +288,8 @@ private fun SotaScene(
     operator: String,
     color: Color,
     modifier: Modifier = Modifier,
-    onPulse: () -> Unit
+    onPulse: () -> Unit,
+    onReply: () -> Unit
 ) {
     val clock = remember { Animatable(0f) }
     val inf = rememberInfiniteTransition(label = "sota")
@@ -290,13 +297,21 @@ private fun SotaScene(
         0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "blink"
     )
     val pulse by rememberUpdatedState(onPulse)
+    val reply by rememberUpdatedState(onReply)
     val measurer = rememberTextMeasurer()
 
     LaunchedEffect(Unit) {
         while (true) {
             clock.snapTo(0f)
             pulse()
-            clock.animateTo(SOTA_PERIOD_MS.toFloat(), tween(SOTA_PERIOD_MS, easing = LinearEasing))
+            coroutineScope {
+                // мягкий ответный звук телефона совпадает с вылетом ответной волны
+                launch {
+                    delay(SOTA_REPLY_MS.toLong())
+                    reply()
+                }
+                clock.animateTo(SOTA_PERIOD_MS.toFloat(), tween(SOTA_PERIOD_MS, easing = LinearEasing))
+            }
         }
     }
 
@@ -461,30 +476,72 @@ private fun DrawScope.drawSota(
     )
     drawLine(color.copy(alpha = 0.7f), Offset(tx - bw - 8f * u, ground - 1f * u), Offset(tx + bw + 8f * u, ground - 1f * u), strokeWidth = 1.2f * u)
 
-    // мачта и панельные антенны на вершине
-    drawLine(Color(0xFFE9C46A), Offset(tx, topY), Offset(tx, topY - h * 0.07f), strokeWidth = 2.2f * u, cap = StrokeCap.Round)
+    // вращающийся излучатель: три панели идут по кругу вокруг мачты (псевдо-3D), 2 оборота за цикл
+    val spin = ms / SOTA_PERIOD_MS * 4f * pi
     val armY = topY + h * 0.035f
-    drawLine(Color(0xFFB07A1F), Offset(tx - 18f * u, armY), Offset(tx + 18f * u, armY), strokeWidth = 2f * u, cap = StrokeCap.Round)
-    for (dx in floatArrayOf(-18f, 0f, 18f)) {
-        val ax = tx + dx * u
+    val ringR = 19f * u
+    val mastTop = Offset(tx, topY - h * 0.07f)
+    drawOval(
+        Color(0xFFB07A1F).copy(alpha = 0.85f),
+        topLeft = Offset(tx - ringR, armY - 3f * u),
+        size = Size(ringR * 2f, 6f * u),
+        style = Stroke(1.6f * u)
+    )
+    fun drawPanel(k: Int) {
+        val ang = spin + k * 2f * pi / 3f
+        val cz = cos(ang)
+        val ax = tx + ringR * sin(ang)
+        val pwid = 9f * u * (0.22f + 0.78f * abs(cz))
+        val lit = 0.40f + 0.60f * (cz * 0.5f + 0.5f)
         drawRoundRect(
-            Brush.horizontalGradient(listOf(Color(0xFFFFF3D0), Color(0xFFB8B8B8), Color(0xFF6E6E6E)), startX = ax - 4f * u, endX = ax + 4f * u),
-            topLeft = Offset(ax - 4f * u, armY - 3f * u),
-            size = Size(8f * u, 24f * u),
+            Brush.horizontalGradient(
+                listOf(
+                    Color(0xFFFFF3D0).copy(alpha = lit),
+                    Color(0xFFB8B8B8).copy(alpha = lit),
+                    Color(0xFF6E6E6E).copy(alpha = lit)
+                ),
+                startX = ax - pwid / 2f, endX = ax + pwid / 2f
+            ),
+            topLeft = Offset(ax - pwid / 2f, armY - 3f * u),
+            size = Size(pwid, 24f * u),
             cornerRadius = CornerRadius(2f * u)
         )
         drawRoundRect(
-            color.copy(alpha = 0.8f),
-            topLeft = Offset(ax - 4f * u, armY - 3f * u),
-            size = Size(8f * u, 24f * u),
+            color.copy(alpha = 0.85f * lit),
+            topLeft = Offset(ax - pwid / 2f, armY - 3f * u),
+            size = Size(pwid, 24f * u),
             cornerRadius = CornerRadius(2f * u),
             style = Stroke(0.8f * u)
         )
+        if (cz > 0.2f) {
+            // лицевая сторона панели светится — излучатель «смотрит» на нас
+            drawRect(
+                color.copy(alpha = 0.55f * cz),
+                topLeft = Offset(ax - pwid * 0.25f, armY),
+                size = Size(pwid * 0.5f, 17f * u)
+            )
+        }
     }
+    val order = (0..2).sortedBy { cos(spin + it * 2f * pi / 3f) }
+    for (k in order) if (cos(spin + k * 2f * pi / 3f) < 0f) drawPanel(k)
+    drawLine(Color(0xFFE9C46A), Offset(tx, topY), mastTop, strokeWidth = 2.2f * u, cap = StrokeCap.Round)
+    drawLine(Color(0xFFB07A1F), Offset(tx - ringR, armY), Offset(tx + ringR, armY), strokeWidth = 2f * u, cap = StrokeCap.Round)
+    for (k in order) if (cos(spin + k * 2f * pi / 3f) >= 0f) drawPanel(k)
+
+    // ответ телефона долетает до вышки: маяк коротко вспыхивает
+    val rm = (ms - SOTA_REPLY_MS) / SOTA_REPLY_DUR
+    val rf = if (rm in 0.72f..1.25f) sin((rm - 0.72f) / 0.53f * pi) else 0f
     // маяк с пульсацией (сильнее в момент отправки)
     val send = (1f - t / 0.25f).coerceAtLeast(0f)
-    val beaconPulse = 0.45f + 0.25f * abs(sin(blink * pi)) + 0.5f * send
+    val beaconPulse = 0.45f + 0.25f * abs(sin(blink * pi)) + 0.5f * send + 0.5f * rf
     val beacon = Offset(tx, topY - h * 0.07f)
+    // вращающаяся дуга-развёртка вокруг маяка
+    rotate(spin * 180f / pi, pivot = beacon) {
+        drawArc(color.copy(alpha = 0.55f), -35f, 70f, false, Offset(beacon.x - 17f * u, beacon.y - 17f * u), Size(34f * u, 34f * u), style = Stroke(2f * u, cap = StrokeCap.Round))
+    }
+    rotate(-spin * 180f / pi * 1.6f, pivot = beacon) {
+        drawArc(glassCyan.copy(alpha = 0.40f), 145f, 50f, false, Offset(beacon.x - 11f * u, beacon.y - 11f * u), Size(22f * u, 22f * u), style = Stroke(1.5f * u, cap = StrokeCap.Round))
+    }
     drawCircle(
         Brush.radialGradient(listOf(color.copy(alpha = beaconPulse.coerceAtMost(1f)), Color.Transparent), center = beacon, radius = (14f + 14f * send) * u),
         radius = (14f + 14f * send) * u,
@@ -733,6 +790,58 @@ private fun DrawScope.drawSota(
                 topLeft = Offset(px - pw * 0.14f, topP + ph - inset * 0.95f),
                 size = Size(pw * 0.28f, 2.6f * u),
                 cornerRadius = CornerRadius(1.3f * u)
+            )
+        }
+    }
+
+    // ================= ОТВЕТНЫЙ ИМПУЛЬС ТЕЛЕФОНА → ЭФИР =================
+    if (rm in 0f..1f) {
+        val rc = Color(0xFF00FF9D)
+        val ro = Offset(px - pw * 0.18f, py - ph * 0.30f)
+        val aim = Offset(tx + bw * 1.1f, topY + (ground - topY) * 0.32f)
+        val rdx = aim.x - ro.x
+        val rdy = aim.y - ro.y
+        val rdist = sqrt(rdx * rdx + rdy * rdy)
+        val rAng = atan2(rdy, rdx) * 180f / pi
+        // вспышка в точке отправки
+        val burst = (1f - rm / 0.22f).coerceAtLeast(0f)
+        if (burst > 0f) {
+            drawCircle(
+                Brush.radialGradient(listOf(rc.copy(alpha = 0.75f * burst), Color.Transparent), center = ro, radius = 26f * u),
+                radius = 26f * u,
+                center = ro
+            )
+        }
+        for (k in 0..3) {
+            val e = smooth01((rm - k * 0.10f) / 0.72f)
+            if (e <= 0f || e >= 1f) continue
+            val r = 8f * u + (rdist * 0.96f - 8f * u) * e
+            val a = sin(e * pi).let { it * sqrt(it) } * (1f - k * 0.15f)
+            val sweep = 78f - 14f * e
+            // полное мягкое кольцо-эхо
+            drawCircle(rc.copy(alpha = 0.16f * a), r, ro, style = Stroke(1.2f * u))
+            rotate(rAng, pivot = ro) {
+                val tl = Offset(ro.x - r, ro.y - r)
+                val sz = Size(r * 2f, r * 2f)
+                drawArc(rc.copy(alpha = 0.12f * a), -sweep / 2f, sweep, false, tl, sz, style = Stroke(15f * u, cap = StrokeCap.Round))
+                drawArc(rc.copy(alpha = 0.30f * a), -sweep / 2f, sweep, false, tl, sz, style = Stroke(6f * u, cap = StrokeCap.Round))
+                drawArc(Color.White.copy(alpha = 0.60f * a), -sweep / 2f, sweep, false, tl, sz, style = Stroke(1.8f * u, cap = StrokeCap.Round))
+            }
+        }
+        // светящийся «пакет» с хвостом летит к вышке
+        val pe = smooth01(rm / 0.78f)
+        if (rm < 0.82f) {
+            for (i in 0..6) {
+                val q = (pe - i * 0.022f).coerceAtLeast(0f)
+                val p = Offset(ro.x + rdx * q, ro.y + rdy * q)
+                val fade = (1f - i / 7f) * sin(pe.coerceIn(0f, 1f) * pi).coerceAtLeast(0.15f)
+                drawCircle(rc.copy(alpha = 0.55f * fade), radius = (4.5f - 0.45f * i) * u, center = p)
+            }
+            val head = Offset(ro.x + rdx * pe, ro.y + rdy * pe)
+            drawCircle(
+                Brush.radialGradient(listOf(Color.White.copy(alpha = 0.9f), rc.copy(alpha = 0.45f), Color.Transparent), center = head, radius = 11f * u),
+                radius = 11f * u,
+                center = head
             )
         }
     }

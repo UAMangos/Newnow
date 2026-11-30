@@ -23,6 +23,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,11 +67,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.Typeface
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.invisible.app.audio.AudioEngine
@@ -106,8 +111,23 @@ import kotlin.math.sin
 private const val REFRESH_MS = 10 * 60 * 1000L
 private const val RETRY_MS = 20 * 1000L
 
-/** Чёткий, хорошо читаемый шрифт для всего блока погоды (системный гротеск вместо декоративного). */
-private val ClearFont = FontFamily.SansSerif
+/** Набор системных шрифтов Android: выразительные, но легко читаемые на любом экране. */
+private fun sysFont(name: String) =
+    FontFamily(Typeface(android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)))
+
+/** Тонкий крупный шрифт для температуры. */
+private val DisplayFont = sysFont("sans-serif-light")
+
+/** Уверенный средний шрифт для подписей. */
+private val LabelFont = sysFont("sans-serif-medium")
+
+/** Узкий шрифт для чисел, времени и района. */
+private val CondFont = sysFont("sans-serif-condensed")
+
+/** Книжная антиква для страны и совета синоптика. */
+private val SerifFont = sysFont("serif")
+
+private val ClearFont = LabelFont
 
 private sealed class WState {
     object Loading : WState()
@@ -349,16 +369,33 @@ private suspend fun nominatimLookup(lat: Double, lon: Double): PlaceUi? {
  */
 private suspend fun resolvePlace(context: Context, lat: Double, lon: Double): PlaceUi? {
     if (!hasInternet(context)) return null
-    var result: PlaceUi? = geocoderLookup(context, lat, lon)
-    if (result == null || !result.isComplete()) {
+    // шаг 1: системный Geocoder (ru); пустой результат или ошибка -> шаг 2
+    var result: PlaceUi? = try {
+        geocoderLookup(context, lat, lon)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+    // шаг 2а: BigDataCloud, если не хватает страны/кода/города или района
+    if (result == null || !result.isComplete() || result.district.isBlank()) {
         val bdc = bigDataCloudLookup(lat, lon)
         result = result?.filledFrom(bdc) ?: bdc
     }
+    // шаг 2б: Nominatim, если всё ещё нет страны/кода/города
     if (result == null || !result.isComplete()) {
         val osm = nominatimLookup(lat, lon)
         result = result?.filledFrom(osm) ?: osm
     }
-    return result?.takeIf { it.isUsable() }
+    // код страны для флага можно восстановить по названию страны
+    val r = result ?: return null
+    val fixed = if (r.countryCode.length != 2 && r.country.isNotBlank()) {
+        val code = Locale.getISOCountries().firstOrNull { iso ->
+            Locale("", iso).getDisplayCountry(RU).equals(r.country, ignoreCase = true)
+        }
+        if (code != null) r.copy(countryCode = code) else r
+    } else r
+    return fixed.takeIf { it.isUsable() }
 }
 
 private suspend fun locatePlace(context: Context): PlaceUi? {
@@ -465,58 +502,95 @@ private fun WeatherContent() {
             // фоновый звук погоды; при выходе с экрана плавно гаснет
             WeatherSound(kind)
 
-            WeatherHero(
-                w = w,
-                kind = kind,
-                dateText = dateFmt.format(date),
-                timeText = timeFmt.format(date)
-            )
+            // «нажми» стоит в правом нижнем углу экрана; если высота ограничена — контент прокручивается
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val bounded = constraints.hasBoundedHeight
+                Box(if (bounded) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (bounded) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                            .padding(bottom = 56.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        WeatherHero(
+                            w = w,
+                            kind = kind,
+                            dateText = dateFmt.format(date),
+                            timeText = timeFmt.format(date)
+                        )
 
-            val p = place
-            if (p != null && p.isUsable()) {
-                NeonCard(NeonAmber) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = flagOf(p.countryCode), fontSize = 46.sp)
-                        Spacer(Modifier.width(14.dp))
-                        Column {
-                            if (p.country.isNotBlank()) {
+                        // локация без рамки: флаг, страна, город, район
+                        val p = place
+                        if (p != null && p.isUsable()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = p.country,
-                                    style = clearStyle(19, FontWeight.Bold, Color.White)
+                                    text = flagOf(p.countryCode),
+                                    style = TextStyle(
+                                        fontSize = 54.sp,
+                                        shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 4f), 10f)
+                                    )
                                 )
-                            }
-                            if (p.city.isNotBlank()) {
-                                Text(
-                                    text = p.city,
-                                    style = clearStyle(17, FontWeight.Medium, Color.White)
-                                )
-                            }
-                            if (p.district.isNotBlank()) {
-                                Text(
-                                    text = p.district,
-                                    style = clearStyle(15, FontWeight.Normal, Color.White.copy(alpha = 0.80f))
-                                )
+                                Spacer(Modifier.width(16.dp))
+                                Column {
+                                    if (p.country.isNotBlank()) {
+                                        Text(
+                                            text = p.country,
+                                            style = clearStyle(24, FontWeight.Bold, Color.White, SerifFont)
+                                        )
+                                    }
+                                    if (p.city.isNotBlank()) {
+                                        Text(
+                                            text = p.city,
+                                            style = clearStyle(18, FontWeight.Medium, Color.White, LabelFont)
+                                                .copy(letterSpacing = 0.3.sp)
+                                        )
+                                    }
+                                    if (p.district.isNotBlank()) {
+                                        Text(
+                                            text = p.district,
+                                            style = clearStyle(16, FontWeight.Normal, Color.White.copy(alpha = 0.78f), CondFont)
+                                                .copy(letterSpacing = 0.4.sp)
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-            }
 
-            val jokeColor = neonColor(phase + 0.35f)
-            NeonCard(jokeColor) {
-                Text(
-                    text = "совет синоптика",
-                    style = clearStyle(15, FontWeight.SemiBold, jokeColor).copy(letterSpacing = 0.4.sp)
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = joke,
-                    style = clearStyle(20, FontWeight.Normal, Color.White).copy(lineHeight = 28.sp)
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    CompactNeonButton("нажми", jokeColor) {
-                        AudioEngine.click()
+                        // совет синоптика без рамки
+                        val jokeColor = neonColor(phase + 0.35f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp)
+                        ) {
+                            Text(
+                                text = "совет синоптика",
+                                style = clearStyle(15, FontWeight.SemiBold, jokeColor, LabelFont)
+                                    .copy(letterSpacing = 0.6.sp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = joke,
+                                style = clearStyle(20, FontWeight.Normal, Color.White, SerifFont)
+                                    .copy(lineHeight = 29.sp, fontStyle = FontStyle.Italic)
+                            )
+                        }
+                    }
+
+                    CompactNeonButton(
+                        text = "нажми",
+                        color = neonColor(phase + 0.35f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = 12.dp)
+                    ) {
+                        AudioEngine.playJokeButton()
                         joke = WeatherJokes.pick(context, w.tempC, kind, w.windKmh, joke)
                     }
                 }
@@ -525,8 +599,13 @@ private fun WeatherContent() {
     }
 }
 
-private fun clearStyle(size: Int, weight: FontWeight, color: Color) = TextStyle(
-    fontFamily = ClearFont,
+private fun clearStyle(
+    size: Int,
+    weight: FontWeight,
+    color: Color,
+    font: FontFamily = ClearFont
+) = TextStyle(
+    fontFamily = font,
     color = color,
     fontSize = size.sp,
     fontWeight = weight
@@ -534,10 +613,15 @@ private fun clearStyle(size: Int, weight: FontWeight, color: Color) = TextStyle(
 
 /** Небольшая неоновая кнопка-«таблетка». */
 @Composable
-private fun CompactNeonButton(text: String, color: Color, onClick: () -> Unit) {
+private fun CompactNeonButton(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val shape = RoundedCornerShape(50)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(shape)
             .background(color.copy(alpha = 0.16f))
             .border(1.2.dp, color, shape)
@@ -545,7 +629,7 @@ private fun CompactNeonButton(text: String, color: Color, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, style = clearStyle(13, FontWeight.SemiBold, Color.White))
+        Text(text, style = clearStyle(13, FontWeight.SemiBold, Color.White, LabelFont))
     }
 }
 
@@ -574,8 +658,13 @@ private fun WeatherHero(
     timeText: String
 ) {
     // белый текст с тёмной тенью: читается и на ярком, и на тёмном небе
-    fun shadowed(size: Int, weight: FontWeight, tabular: Boolean = false) = TextStyle(
-        fontFamily = ClearFont,
+    fun shadowed(
+        size: Int,
+        weight: FontWeight,
+        tabular: Boolean = false,
+        font: FontFamily = LabelFont
+    ) = TextStyle(
+        fontFamily = font,
         color = Color.White,
         fontSize = size.sp,
         fontWeight = weight,
@@ -637,17 +726,17 @@ private fun WeatherHero(
                 .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 28.dp)
         ) {
-            Text(dateText, style = shadowed(15, FontWeight.SemiBold))
-            Text(timeText, style = shadowed(24, FontWeight.Bold, tabular = true))
+            Text(dateText, style = shadowed(15, FontWeight.Medium).copy(letterSpacing = 0.5.sp))
+            Text(timeText, style = shadowed(28, FontWeight.Normal, tabular = true, font = CondFont).copy(letterSpacing = 1.sp))
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(tempText(w.tempC), style = shadowed(56, FontWeight.Bold))
+                Text(tempText(w.tempC), style = shadowed(76, FontWeight.Normal, font = DisplayFont))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.padding(bottom = 7.dp)) {
-                    Text(WeatherTools.describe(w.code), style = shadowed(18, FontWeight.SemiBold))
+                    Text(WeatherTools.describe(w.code), style = shadowed(19, FontWeight.Medium))
                     Text(
                         "Ощущается как ${tempText(w.feelsC)}  ·  ветер ${Math.round(w.windKmh)} км/ч",
-                        style = shadowed(14, FontWeight.Medium)
+                        style = shadowed(15, FontWeight.Normal, font = CondFont)
                     )
                 }
             }
@@ -761,8 +850,25 @@ private fun DrawScope.drawCloud(cx: Float, cy: Float, s: Float, base: Color) {
             ),
             r, Offset(px, py)
         )
+        // контровой свет по верхней кромке шапки: облако выглядит «пухлым»
+        drawArc(
+            Color.White.copy(alpha = 0.26f), 205f, 105f, false,
+            Offset(px - r * 0.96f, py - r * 0.96f), Size(r * 1.92f, r * 1.92f),
+            style = Stroke(r * 0.09f, cap = StrokeCap.Round)
+        )
         k += 3
     }
+    // отражённый свет снизу: подбрюшье чуть теплеет у кромки
+    drawRoundRect(
+        Brush.verticalGradient(
+            listOf(Color.Transparent, tint(mid, Color.White, 0.18f).copy(alpha = 0.35f)),
+            startY = bodyTL.y + bodySz.height * 0.4f,
+            endY = bodyTL.y + bodySz.height
+        ),
+        Offset(bodyTL.x + s * 0.2f, bodyTL.y + bodySz.height * 0.4f),
+        Size(bodySz.width - s * 0.4f, bodySz.height * 0.6f),
+        CornerRadius(s * 0.25f)
+    )
     // мягкий светлый «верх» поверх всех шапок
     drawCircle(
         Brush.radialGradient(
@@ -842,7 +948,19 @@ private fun DrawScope.drawSun(w: Float, h: Float, m: Float, time: Float) {
         ),
         r, c
     )
+    drawCircle(
+        Brush.radialGradient(
+            0.62f to Color.Transparent,
+            1f to Color(0xFFFF7A00).copy(alpha = 0.45f),
+            center = c,
+            radius = r
+        ),
+        r, c
+    )
     drawCircle(Color(0xFFFFE9A0).copy(alpha = 0.55f), r * 1.04f, c, style = Stroke(1.6.dp.toPx()))
+    // корона: два пульсирующих мягких кольца вокруг диска
+    drawCircle(Color(0xFFFFE9A0).copy(alpha = 0.16f), r * 1.55f * pulse, c, style = Stroke(r * 0.30f))
+    drawCircle(Color(0xFFFFD36B).copy(alpha = 0.10f), r * 2.05f * pulse, c, style = Stroke(r * 0.42f))
 
     // блики объектива вдоль линии к центру кадра
     val target = Offset(w * 0.35f, h * 0.78f)
@@ -989,12 +1107,25 @@ private fun DrawScope.drawWeather(kind: SceneKind, heavy: Boolean, isDay: Boolea
                 val yy = p * (h * 1.1f) - h * 0.05f
                 val x = rnd(id, 20) * w * 1.4f - yy * slant
                 val len = h * (0.04f + 0.06f * depth) * (0.8f + rnd(id, 23) * 0.4f)
+                val dropA = 0.12f + 0.38f * depth * (0.7f + 0.3f * rnd(id, 24))
+                val tail = Offset(x, yy)
+                val head = Offset(x - len * slant, yy + len)
+                // капля: полупрозрачный хвост, яркая «головка» с бликом
                 drawLine(
-                    Color(0xFFBFE2FF).copy(alpha = 0.12f + 0.38f * depth * (0.7f + 0.3f * rnd(id, 24))),
-                    Offset(x, yy),
-                    Offset(x - len * slant, yy + len),
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color(0xFFBFE2FF).copy(alpha = dropA)),
+                        start = tail,
+                        end = head
+                    ),
+                    tail,
+                    head,
                     (0.6f + depth * 1.3f).dp.toPx(),
                     cap = StrokeCap.Round
+                )
+                drawCircle(
+                    Color(0xFFEAF6FF).copy(alpha = (dropA * 1.4f).coerceAtMost(0.9f)),
+                    (0.5f + depth * 0.9f).dp.toPx(),
+                    head
                 )
             }
         }
@@ -1057,7 +1188,8 @@ private fun DrawScope.drawWeather(kind: SceneKind, heavy: Boolean, isDay: Boolea
                 val pos = Offset(x, yy)
                 drawCircle(Color.White.copy(alpha = 0.10f * a), r * 2.4f, pos)
                 drawCircle(Color.White.copy(alpha = a), r, pos)
-                if (layer == 2 && r > 2.4.dp.toPx()) {
+                drawCircle(Color.White.copy(alpha = 0.55f * a), r * 0.45f, Offset(pos.x - r * 0.25f, pos.y - r * 0.25f))
+                if (layer >= 1 && r > 1.7.dp.toPx()) {
                     val rot = time * 30f * (rnd(id, 37) - 0.5f)
                     rotate(rot, pos) {
                         val l = r * 2.1f
@@ -1093,6 +1225,12 @@ private fun DrawScope.drawWeather(kind: SceneKind, heavy: Boolean, isDay: Boolea
             ),
             Offset(w * 0.15f, h * 0.93f),
             Size(w * 1.1f, h * 0.30f)
+        )
+        drawOval(
+            Color.White.copy(alpha = 0.55f),
+            Offset(w * 0.15f, h * 0.93f),
+            Size(w * 1.1f, h * 0.30f),
+            style = Stroke(1.4.dp.toPx())
         )
         for (i in 0 until 8) {
             val tw = 0.5f + 0.5f * sin(time * (1.5f + rnd(i, 38)) + rnd(i, 39) * 6.28f)

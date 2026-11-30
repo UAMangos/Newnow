@@ -1,5 +1,11 @@
 package com.invisible.app.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Path as AndroidPath
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -7,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -20,6 +27,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.invisible.app.audio.AudioEngine
@@ -33,6 +42,8 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
 
 private const val SPHERE_POINTS = 280
 private const val BEAT_S = 1.4f
@@ -43,6 +54,12 @@ private const val TWO_PI = (2.0 * PI).toFloat()
 
 /** Линии между соседними точками шара (каркас). */
 private const val SHOW_SPHERE_LINES = true
+
+private const val LINE_BINS = 6        // линии каркаса рисуются пакетами по глубине: 6 вызовов вместо ~1300
+private const val RING_COUNT = 3       // орбиты «атома»
+private const val RING_SEGS = 72
+private const val TRAIL = 9            // длина хвоста электрона
+private const val PAL = 8              // ступени палитры «ядро → оболочка» для точек
 
 private fun beat(p: Float, center: Float, width: Float): Float {
     val d = (p - center) / width
@@ -55,18 +72,287 @@ private fun waveProgress(phase: Float, hit: Float, life: Float): Float {
     return if (age < life) age / life else -1f
 }
 
+// ============================================================================
+//  Графические ресурсы: создаются ОДИН раз (remember), в кадре ничего не аллоцируется
+//  кроме одного LinearGradient на кадр. Мягкие свечения — это маски ALPHA_8:
+//  рисуются через drawBitmap(Matrix) и красятся цветом Paint, без Brush.radialGradient в циклах.
+// ============================================================================
+
+private fun radialMask(size: Int, stops: FloatArray, alphas: FloatArray): Bitmap {
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val cv = AndroidCanvas(bmp)
+    val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
+    val colors = IntArray(alphas.size) { ((alphas[it] * 255f).toInt() shl 24) or 0xFFFFFF }
+    p.shader = RadialGradient(size / 2f, size / 2f, size / 2f, colors, stops, Shader.TileMode.CLAMP)
+    cv.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+    val a8 = bmp.extractAlpha()
+    bmp.recycle()
+    return a8
+}
+
+/** Терминатор: тень нарастает от освещённого верхнего-левого края к нижнему-правому, внутри диска. */
+private fun terminatorMask(size: Int): Bitmap {
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val cv = AndroidCanvas(bmp)
+    val half = size / 2f
+    val clip = AndroidPath().apply { addCircle(half, half, half - 1f, AndroidPath.Direction.CW) }
+    cv.clipPath(clip)
+    val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
+    p.shader = RadialGradient(
+        size * 0.36f, size * 0.32f, size * 1.0f,
+        intArrayOf(0x00FFFFFF, 0x00FFFFFF, 0xB0FFFFFF.toInt(), 0xFFFFFFFF.toInt()),
+        floatArrayOf(0f, 0.42f, 0.80f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    cv.drawRect(0f, 0f, size.toFloat(), size.toFloat(), p)
+    val a8 = bmp.extractAlpha()
+    bmp.recycle()
+    return a8
+}
+
+private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray) {
+    // спрайты-маски
+    val glow = radialMask(128, floatArrayOf(0f, 0.30f, 0.55f, 0.78f, 1f), floatArrayOf(1f, 0.80f, 0.38f, 0.10f, 0f))
+    val dot = radialMask(64, floatArrayOf(0f, 0.55f, 1f), floatArrayOf(1f, 0.95f, 0f))
+    // стеклянная оболочка: прозрачная в центре, плотнее к краю (эффект Френеля)
+    val body = radialMask(256, floatArrayOf(0f, 0.62f, 0.90f, 0.97f, 1f), floatArrayOf(0.05f, 0.10f, 0.42f, 0.78f, 0f))
+    val shade = terminatorMask(256)
+    val spec = radialMask(128, floatArrayOf(0f, 0.35f, 1f), floatArrayOf(1f, 0.35f, 0f))
+
+    val bmpPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+    val linePaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+        style = AndroidPaint.Style.STROKE
+        strokeCap = AndroidPaint.Cap.ROUND
+    }
+    val m = Matrix()
+
+    // точки сферы (спираль Фибоначчи)
+    val baseX = FloatArray(SPHERE_POINTS)
+    val baseY = FloatArray(SPHERE_POINTS)
+    val baseZ = FloatArray(SPHERE_POINTS)
+    val px = FloatArray(SPHERE_POINTS)
+    val py = FloatArray(SPHERE_POINTS)
+    val pd = FloatArray(SPHERE_POINTS)
+    val order = IntArray(SPHERE_POINTS) { it }
+
+    // каркас, разложенный по корзинам глубины
+    val binBuf = Array(LINE_BINS) { FloatArray(edgeA.size * 4) }
+    val binCnt = IntArray(LINE_BINS)
+
+    // орбиты и электроны
+    private val rxC = floatArrayOf(0.47f, 0.47f, 0.47f)   // наклон колец, cos/sin 62°
+    private val rxS = floatArrayOf(0.88f, 0.88f, 0.88f)
+    private val rzC = FloatArray(RING_COUNT) { cos(it * PI.toFloat() / 3f) }   // повороты 0°, 60°, 120°
+    private val rzS = FloatArray(RING_COUNT) { sin(it * PI.toFloat() / 3f) }
+    val backBuf = FloatArray(RING_COUNT * RING_SEGS * 4)
+    val frontBuf = FloatArray(RING_COUNT * RING_SEGS * 4)
+    var backN = 0
+    var frontN = 0
+    private val ringX = FloatArray(RING_COUNT * (RING_SEGS + 1))
+    private val ringY = FloatArray(RING_COUNT * (RING_SEGS + 1))
+    private val ringZ = FloatArray(RING_COUNT * (RING_SEGS + 1))
+    val ex = FloatArray(RING_COUNT * TRAIL)
+    val ey = FloatArray(RING_COUNT * TRAIL)
+    val ez = FloatArray(RING_COUNT * TRAIL)
+    private val ringSpeed = floatArrayOf(1.9f, -1.5f, 2.3f)
+    private val ringPhase = floatArrayOf(0f, 2.1f, 4.2f)
+
+    val palette = IntArray(PAL)
+    var lineShader: LinearGradient? = null
+    var lastT = -1f
+
+    // текущее преобразование
+    private var cs = 1f
+    private var sn = 0f
+    private var ct = 1f
+    private var st = 0f
+    private var cx = 0f
+    private var cy = 0f
+    private var ox = 0f
+    private var oy = 0f
+    private var oz = 0f
+    private val tmp = FloatArray(3)
+
+    init {
+        for (i in 0 until SPHERE_POINTS) {
+            val y = 1f - 2f * (i + 0.5f) / SPHERE_POINTS
+            val r = sqrt(1f - y * y)
+            val th = i * 2.3999632f
+            baseX[i] = cos(th) * r
+            baseY[i] = y
+            baseZ[i] = sin(th) * r
+        }
+    }
+
+    private fun tf(x: Float, y: Float, z: Float, r: Float) {
+        val x1 = x * cs + z * sn
+        val z1 = -x * sn + z * cs
+        val y2 = y * ct - z1 * st
+        val z2 = y * st + z1 * ct
+        val persp = 1f / (1.05f - z2 * 0.32f)
+        ox = cx + x1 * r * persp
+        oy = cy + y2 * r * persp
+        oz = z2
+    }
+
+    private fun ringPoint(k: Int, phi: Float) {
+        val x0 = cos(phi)
+        val y0 = sin(phi)
+        val y1 = y0 * rxC[k]
+        val z1 = y0 * rxS[k]
+        tmp[0] = x0 * rzC[k] - y1 * rzS[k]
+        tmp[1] = x0 * rzS[k] + y1 * rzC[k]
+        tmp[2] = z1
+    }
+
+    /** Все расчёты кадра: один раз на кадр, затем используются и слоем свечения, и основным слоем. */
+    fun project(
+        t: Float, cx0: Float, cy0: Float, radius: Float, spin: Float, tilt: Float, ringR: Float,
+        coreC: Int, shellC: Int
+    ) {
+        cx = cx0
+        cy = cy0
+        cs = cos(spin)
+        sn = sin(spin)
+        ct = cos(tilt)
+        st = sin(tilt)
+
+        // палитра «ядро → оболочка» (RGB без альфы)
+        val cr = (coreC shr 16) and 0xFF
+        val cg = (coreC shr 8) and 0xFF
+        val cb = coreC and 0xFF
+        val sr = (shellC shr 16) and 0xFF
+        val sg = (shellC shr 8) and 0xFF
+        val sb = shellC and 0xFF
+        for (k in 0 until PAL) {
+            val f = k / (PAL - 1f)
+            val r = (cr + (sr - cr) * f).toInt()
+            val g = (cg + (sg - cg) * f).toInt()
+            val b = (cb + (sb - cb) * f).toInt()
+            palette[k] = (r shl 16) or (g shl 8) or b
+        }
+        lineShader = LinearGradient(0f, cy - radius, 0f, cy + radius, coreC, shellC, Shader.TileMode.CLAMP)
+
+        // точки
+        for (i in 0 until SPHERE_POINTS) {
+            tf(baseX[i], baseY[i], baseZ[i], radius)
+            px[i] = ox
+            py[i] = oy
+            pd[i] = (oz + 1f) / 2f
+        }
+        // сортировка «дальние → ближние»: между кадрами почти отсортировано, вставки дёшевы
+        for (i in 1 until SPHERE_POINTS) {
+            val k = order[i]
+            val v = pd[k]
+            var j = i - 1
+            while (j >= 0 && pd[order[j]] > v) {
+                order[j + 1] = order[j]
+                j--
+            }
+            order[j + 1] = k
+        }
+
+        // каркас по корзинам глубины
+        java.util.Arrays.fill(binCnt, 0)
+        for (e in edgeA.indices) {
+            val a = edgeA[e]
+            val b = edgeB[e]
+            val d = (pd[a] + pd[b]) * 0.5f
+            val bi = (d * LINE_BINS).toInt().coerceIn(0, LINE_BINS - 1)
+            val arr = binBuf[bi]
+            val n = binCnt[bi]
+            arr[n] = px[a]
+            arr[n + 1] = py[a]
+            arr[n + 2] = px[b]
+            arr[n + 3] = py[b]
+            binCnt[bi] = n + 4
+        }
+
+        // орбиты: проекция и разделение на заднюю и переднюю половины
+        for (k in 0 until RING_COUNT) {
+            for (s in 0..RING_SEGS) {
+                ringPoint(k, s * TWO_PI / RING_SEGS)
+                tf(tmp[0], tmp[1], tmp[2], ringR)
+                val idx = k * (RING_SEGS + 1) + s
+                ringX[idx] = ox
+                ringY[idx] = oy
+                ringZ[idx] = oz
+            }
+        }
+        backN = 0
+        frontN = 0
+        for (k in 0 until RING_COUNT) {
+            for (s in 0 until RING_SEGS) {
+                val i0 = k * (RING_SEGS + 1) + s
+                val i1 = i0 + 1
+                val front = (ringZ[i0] + ringZ[i1]) > 0f
+                val arr = if (front) frontBuf else backBuf
+                val n = if (front) frontN else backN
+                arr[n] = ringX[i0]
+                arr[n + 1] = ringY[i0]
+                arr[n + 2] = ringX[i1]
+                arr[n + 3] = ringY[i1]
+                if (front) frontN = n + 4 else backN = n + 4
+            }
+        }
+
+        // электроны с хвостами
+        for (k in 0 until RING_COUNT) {
+            for (j in 0 until TRAIL) {
+                val dir = if (ringSpeed[k] >= 0f) 1f else -1f
+                ringPoint(k, ringSpeed[k] * t + ringPhase[k] - dir * j * 0.13f)
+                tf(tmp[0], tmp[1], tmp[2], ringR)
+                val idx = k * TRAIL + j
+                ex[idx] = ox
+                ey[idx] = oy
+                ez[idx] = oz
+            }
+        }
+    }
+
+    // ---- рисование спрайтов ----
+
+    fun sprite(cv: AndroidCanvas, bmp: Bitmap, x: Float, y: Float, rx: Float, ry: Float, argb: Int) {
+        m.setScale(2f * rx / bmp.width, 2f * ry / bmp.height)
+        m.postTranslate(x - rx, y - ry)
+        bmpPaint.color = argb
+        cv.drawBitmap(bmp, m, bmpPaint)
+    }
+
+    fun sprite(cv: AndroidCanvas, bmp: Bitmap, x: Float, y: Float, r: Float, argb: Int) =
+        sprite(cv, bmp, x, y, r, r, argb)
+}
+
+private fun argb(rgb: Int, a: Float): Int =
+    ((a.coerceIn(0f, 1f) * 255f).toInt() shl 24) or (rgb and 0xFFFFFF)
+
+private fun mixWhite(rgb: Int, f: Float): Int {
+    val k = f.coerceIn(0f, 1f)
+    val r = (rgb shr 16) and 0xFF
+    val g = (rgb shr 8) and 0xFF
+    val b = rgb and 0xFF
+    return (((r + (255 - r) * k).toInt()) shl 16) or (((g + (255 - g) * k).toInt()) shl 8) or (b + (255 - b) * k).toInt()
+}
+
 /**
- * Заставка до 60 секунд. Вращающийся объёмный шар из точек и линий, дыхание, два удара сердца,
- * плавные волны. Внизу неоновая полоса загрузки: заполняется ровно за 7 секунд, после чего
- * нажатие в любом месте переводит на главный экран, а заполненная полоса красиво пульсирует.
+ * Заставка до 60 секунд. Вращающийся объёмный шар-атом: стеклянная оболочка с эффектом Френеля,
+ * терминатор (светотень), блик, каркас из точек и линий, светящееся ядро и три орбиты с электронами.
+ * Два удара сердца, дыхание, плавные волны. Внизу тонкая (2.5 dp) неоновая полоса загрузки: заполняется
+ * ровно за 7 секунд, затем красиво пульсирует; нажатие в любом месте переводит на главный экран
+ * (и запускает его музыку).
  *
- * Все анимации считаются от единого покадрового времени (withFrameNanos), поэтому ход
- * синхронизирован с частотой дисплея (60/90/120 Гц) и не имеет «скачков» на перезапуске циклов.
- * Время читается только на этапе рисования — рекомпозиций на каждый кадр нет.
+ * Оптимизация отрисовки:
+ *  - всё статичное (точки, рёбра, спрайты, буферы) создаётся один раз в remember;
+ *  - в кадре нет Brush.radialGradient и Path в циклах по точкам: мягкие свечения — это готовые маски ALPHA_8,
+ *    рисуемые через drawBitmap(Matrix), а ~1300 линий каркаса уходят в 6 пакетных вызовов drawLines;
+ *  - проекция/сортировка/раскладка по корзинам считаются один раз на кадр, хотя слой рисуется дважды (свечение и основа);
+ *  - время хранится в mutableFloatStateOf (без боксинга) и читается только на этапе рисования: рекомпозиций нет.
+ * Все анимации идут от единого покадрового времени (withFrameNanos), поэтому ход синхронизирован
+ * с частотой дисплея (60/90/120 Гц) и не имеет «скачков».
  */
 @Composable
 fun SplashScreen(onFinished: () -> Unit) {
-    var time by remember { mutableStateOf(0f) }
+    var time by remember { mutableFloatStateOf(0f) }
     var done by remember { mutableStateOf(false) }
     var canSkip by remember { mutableStateOf(false) }
     val onFinishedState by rememberUpdatedState(onFinished)
@@ -76,6 +362,7 @@ fun SplashScreen(onFinished: () -> Unit) {
         if (!done) {
             done = true
             AudioEngine.fadeOutSplash(SOUND_FADE_MS)
+            AudioEngine.playHomeMusic() // главный экран: тихая ритмичная музыка (повторный запуск безвреден)
             onFinishedState()
         }
     }
@@ -103,30 +390,31 @@ fun SplashScreen(onFinished: () -> Unit) {
         }
     }
 
-    // Точки на сфере (спираль Фибоначчи) и связи между ближайшими
-    val px = remember { FloatArray(SPHERE_POINTS) }
-    val py = remember { FloatArray(SPHERE_POINTS) }
-    val pd = remember { FloatArray(SPHERE_POINTS) }
-    val order = remember { IntArray(SPHERE_POINTS) { it } }
-    val pts = remember {
-        Array(SPHERE_POINTS) { i ->
+    // Графика создаётся один раз: связи между ближайшими точками считаются заранее
+    val gfx = remember {
+        val tmpPts = FloatArray(SPHERE_POINTS * 3)
+        for (i in 0 until SPHERE_POINTS) {
             val y = 1f - 2f * (i + 0.5f) / SPHERE_POINTS
             val r = sqrt(1f - y * y)
             val th = i * 2.3999632f
-            floatArrayOf(cos(th) * r, y, sin(th) * r)
+            tmpPts[i * 3] = cos(th) * r
+            tmpPts[i * 3 + 1] = y
+            tmpPts[i * 3 + 2] = sin(th) * r
         }
-    }
-    val edges = remember {
-        val list = ArrayList<IntArray>()
+        val ea = ArrayList<Int>()
+        val eb = ArrayList<Int>()
         for (i in 0 until SPHERE_POINTS) {
             for (j in i + 1 until SPHERE_POINTS) {
-                val dx = pts[i][0] - pts[j][0]
-                val dy = pts[i][1] - pts[j][1]
-                val dz = pts[i][2] - pts[j][2]
-                if (dx * dx + dy * dy + dz * dz < 0.13f) list.add(intArrayOf(i, j))
+                val dx = tmpPts[i * 3] - tmpPts[j * 3]
+                val dy = tmpPts[i * 3 + 1] - tmpPts[j * 3 + 1]
+                val dz = tmpPts[i * 3 + 2] - tmpPts[j * 3 + 2]
+                if (dx * dx + dy * dy + dz * dz < 0.13f) {
+                    ea.add(i)
+                    eb.add(j)
+                }
             }
         }
-        list
+        SplashGfx(ea.toIntArray(), eb.toIntArray())
     }
 
     Box(
@@ -140,6 +428,7 @@ fun SplashScreen(onFinished: () -> Unit) {
 
         NeonCanvas(Modifier.fillMaxSize(), 20.dp) { glow ->
             val t = time
+            val u = 1.dp.toPx()
 
             // --- фазы, все непрерывные (синусоиды / пилы без разрывов) ---
             val phase = (t / BEAT_S) % 1f
@@ -155,82 +444,65 @@ fun SplashScreen(onFinished: () -> Unit) {
 
             val c = Offset(size.width / 2f, size.height * 0.40f)
             val radius = size.minDimension * 0.30f * scale
-            val cs = cos(spin)
-            val sn = sin(spin)
+            val ringR = radius * 1.24f
             val tilt = 0.42f + 0.05f * sin(t / 9f * TWO_PI) // лёгкое покачивание оси
-            val ct = cos(tilt)
-            val st = sin(tilt)
 
             val core = neonColor(colorT)
             val shell = neonColor(colorT + 0.45f)
+            val coreI = core.toArgb()
+            val shellI = shell.toArgb()
 
-            // проекция точек с перспективой
-            for (i in 0 until SPHERE_POINTS) {
-                val p = pts[i]
-                val x1 = p[0] * cs + p[2] * sn
-                val z1 = -p[0] * sn + p[2] * cs
-                val y2 = p[1] * ct - z1 * st
-                val z2 = p[1] * st + z1 * ct
-                val persp = 1f / (1.05f - z2 * 0.32f)
-                px[i] = c.x + x1 * radius * persp
-                py[i] = c.y + y2 * radius * persp
-                pd[i] = (z2 + 1f) / 2f
+            // все расчёты кадра: один раз (второй проход слоя пропускает)
+            if (gfx.lastT != t) {
+                gfx.project(t, c.x, c.y, radius, spin, tilt, ringR, coreI, shellI)
+                gfx.lastT = t
             }
-            // сортировка «дальние → ближние» (почти отсортировано между кадрами, вставками дёшево)
-            for (i in 1 until SPHERE_POINTS) {
-                val k = order[i]
-                val v = pd[k]
-                var j = i - 1
-                while (j >= 0 && pd[order[j]] > v) {
-                    order[j + 1] = order[j]
-                    j--
+
+            val cv = drawContext.canvas.nativeCanvas
+            val lp = gfx.linePaint
+
+            // --- мягкое пятно света на «полу» под шаром (парение) ---
+            gfx.sprite(
+                cv, gfx.glow, c.x, c.y + ringR * 1.22f, ringR * 1.15f, ringR * 0.20f,
+                argb(coreI, (if (glow) 0.40f else 0.26f) * (0.7f + 0.3f * breath))
+            )
+
+            // --- многослойное свечение: пять мягких слоёв-масок, каждый со своей фазой дыхания ---
+            if (!glow) {
+                val layers = 5
+                for (k in layers - 1 downTo 0) {
+                    val f = k / (layers - 1f)
+                    val localBreath = (1f - f) * breath + f * breath2
+                    val rad = radius * (0.85f + 2.0f * f) * (1f + 0.08f * localBreath * (f + 0.3f))
+                    val col = neonColor(colorT + 0.06f * k + 0.12f * breath).toArgb()
+                    val a = ((0.30f - 0.18f * f) * (0.65f + 0.55f * localBreath) + 0.22f * intensity * (1f - 0.5f * f))
+                        .coerceIn(0f, 0.8f)
+                    gfx.sprite(cv, gfx.glow, c.x, c.y, rad, argb(col, a))
                 }
-                order[j + 1] = k
             }
 
-            // многослойное свечение: восемь мягких радиальных слоёв, каждый со своей фазой дыхания
-            val layers = 8
-            if (!glow) for (k in layers - 1 downTo 0) {
-                val f = k / (layers - 1f)
-                val localBreath = (1f - f) * breath + f * breath2
-                val rad = radius * (0.80f + 2.05f * f) * (1f + 0.08f * localBreath * (f + 0.3f))
-                val col = neonColor(colorT + 0.06f * k + 0.12f * breath)
-                val a = ((0.18f - 0.11f * f) * (0.65f + 0.55f * localBreath) + 0.16f * intensity * (1f - 0.5f * f))
-                    .coerceIn(0f, 0.7f)
-                val inner = lerp(col, Color.White, 0.35f * (1f - f))
-                drawCircle(
-                    Brush.radialGradient(
-                        0f to inner.copy(alpha = a),
-                        0.30f to col.copy(alpha = a * 0.80f),
-                        0.55f to col.copy(alpha = a * 0.38f),
-                        0.78f to col.copy(alpha = a * 0.10f),
-                        1f to Color.Transparent,
-                        center = c,
-                        radius = rad
-                    ),
-                    rad,
-                    c
-                )
+            // --- орбиты: задняя половина колец и электроны за шаром ---
+            lp.shader = null
+            lp.color = argb(shellI, if (glow) 0.45f else 0.26f)
+            lp.strokeWidth = (if (glow) 4.5f else 1.3f) * u
+            if (gfx.backN > 0) cv.drawLines(gfx.backBuf, 0, gfx.backN, lp)
+            drawElectrons(cv, gfx, false, glow, u, coreI, shellI, intensity)
+
+            // --- ядро атома: светящееся, бьётся вместе с сердцем ---
+            val nuc = radius * (0.30f + 0.10f * b1 + 0.06f * b2 + 0.02f * breath)
+            gfx.sprite(cv, gfx.glow, c.x, c.y, nuc * (if (glow) 1.7f else 1.0f), argb(mixWhite(shellI, 0.45f), if (glow) 0.8f else 0.85f))
+            if (!glow) {
+                gfx.sprite(cv, gfx.dot, c.x, c.y, nuc * 0.34f, argb(mixWhite(coreI, 0.85f), 1f))
             }
 
-            // объём тела шара: мягкая «стеклянная» заливка + затемнение к краю
+            // --- объём тела шара: стекло с Френелем + светотень (терминатор) ---
             if (!glow) {
                 val bodyR = radius * 1.03f
-                drawCircle(
-                    Brush.radialGradient(
-                        0f to shell.copy(alpha = 0.10f + 0.05f * intensity),
-                        0.65f to shell.copy(alpha = 0.05f),
-                        0.92f to core.copy(alpha = 0.14f + 0.06f * intensity),
-                        1f to Color.Transparent,
-                        center = c,
-                        radius = bodyR
-                    ),
-                    bodyR,
-                    c
-                )
+                gfx.sprite(cv, gfx.body, c.x, c.y, bodyR, argb(shellI, 0.62f + 0.30f * intensity))
+                gfx.sprite(cv, gfx.shade, c.x, c.y, bodyR, argb(0x000008, 0.42f))
             }
 
-            // ударные волны от двух ударов
+            // --- ударные волны от двух ударов ---
             val w1 = waveProgress(phase, 0.10f, 0.60f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
             val w2 = waveProgress(phase, 0.27f, 0.50f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
             if (w1 >= 0f) {
@@ -250,7 +522,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                 )
             }
 
-            // обод шара
+            // --- обод шара ---
             drawCircle(
                 shell.copy(alpha = if (glow) 0.8f else 0.7f + 0.3f * intensity),
                 radius * 1.03f,
@@ -258,62 +530,65 @@ fun SplashScreen(onFinished: () -> Unit) {
                 style = Stroke(if (glow) 8.dp.toPx() else 1.8.dp.toPx())
             )
 
-            // линии между соседними точками
-            if (SHOW_SPHERE_LINES) for (e in edges) {
-                val a = e[0]
-                val b = e[1]
-                val depth = (pd[a] + pd[b]) / 2f
-                val col = lerp(core, shell, ((py[a] - (c.y - radius)) / (2f * radius)).coerceIn(0f, 1f))
-                val alpha = (0.08f + 0.67f * depth * depth) * (0.75f + 0.5f * intensity)
-                drawLine(
-                    col.copy(alpha = alpha.coerceIn(0f, 1f)),
-                    Offset(px[a], py[a]),
-                    Offset(px[b], py[b]),
-                    (if (glow) 3f else 1.1f).dp.toPx() * (0.6f + 0.6f * depth)
-                )
+            // --- каркас: 6 пакетных вызовов (по глубине), градиент «ядро → оболочка» по вертикали ---
+            if (SHOW_SPHERE_LINES) {
+                lp.shader = gfx.lineShader
+                for (bi in 0 until LINE_BINS) {
+                    val n = gfx.binCnt[bi]
+                    if (n == 0) continue
+                    val d = (bi + 0.5f) / LINE_BINS
+                    val alpha = (0.08f + 0.67f * d * d) * (0.75f + 0.5f * intensity)
+                    lp.alpha = (alpha.coerceIn(0f, 1f) * 255f).toInt()
+                    lp.strokeWidth = (if (glow) 3f else 1.1f) * u * (0.6f + 0.6f * d)
+                    cv.drawLines(gfx.binBuf[bi], 0, n, lp)
+                }
+                lp.shader = null
             }
 
-            // точки со свечением, от дальних к ближним
+            // --- точки со свечением, от дальних к ближним (две маски на точку, без градиентов) ---
+            val topY = c.y - radius
+            val inv2R = 1f / (2f * radius)
             for (n in 0 until SPHERE_POINTS) {
-                val i = order[n]
-                val d = pd[i]
-                val col = lerp(core, shell, ((py[i] - (c.y - radius)) / (2f * radius)).coerceIn(0f, 1f))
+                val i = gfx.order[n]
+                val d = gfx.pd[i]
+                val yf = ((gfx.py[i] - topY) * inv2R).coerceIn(0f, 1f)
+                val rgb = gfx.palette[(yf * (PAL - 1) + 0.5f).toInt()]
                 val r = (1.2f + 2.6f * d) * scale
                 if (glow) {
-                    drawCircle(col.copy(alpha = 0.35f + 0.5f * d), (r * 3.2f).dp.toPx(), Offset(px[i], py[i]))
+                    gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 3.2f * u, argb(rgb, 0.35f + 0.5f * d))
                 } else {
-                    drawCircle(col.copy(alpha = 0.18f + 0.45f * d), (r * 2.6f).dp.toPx(), Offset(px[i], py[i]))
-                    drawCircle(col.copy(alpha = 0.30f + 0.45f * d), (r * 1.6f).dp.toPx(), Offset(px[i], py[i]))
-                    drawCircle(
-                        lerp(col, Color.White, 0.55f * d + 0.2f * intensity),
-                        r.dp.toPx(),
-                        Offset(px[i], py[i])
+                    gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 2.8f * u, argb(rgb, 0.40f + 0.45f * d))
+                    gfx.sprite(
+                        cv, gfx.dot, gfx.px[i], gfx.py[i], r * 1.15f * u,
+                        argb(mixWhite(rgb, 0.55f * d + 0.2f * intensity), 1f)
                     )
                 }
             }
 
-            // блик сверху-слева — даёт ощущение объёмного стекла
+            // --- орбиты: передняя половина колец и электроны перед шаром ---
+            lp.shader = null
+            lp.color = argb(shellI, if (glow) 0.85f else 0.80f)
+            lp.strokeWidth = (if (glow) 6f else 2.0f) * u
+            if (gfx.frontN > 0) cv.drawLines(gfx.frontBuf, 0, gfx.frontN, lp)
+            drawElectrons(cv, gfx, true, glow, u, coreI, shellI, intensity)
+
+            // --- блик сверху-слева: большой мягкий и яркая точка (объёмное стекло) ---
             if (!glow) {
-                val hc = Offset(c.x - radius * 0.38f, c.y - radius * 0.42f)
-                val hr = radius * 0.70f
-                drawCircle(
-                    Brush.radialGradient(
-                        0f to Color.White.copy(alpha = 0.16f + 0.08f * intensity),
-                        0.5f to Color.White.copy(alpha = 0.04f),
-                        1f to Color.Transparent,
-                        center = hc,
-                        radius = hr
-                    ),
-                    hr,
-                    hc
+                gfx.sprite(
+                    cv, gfx.spec, c.x - radius * 0.38f, c.y - radius * 0.42f, radius * 0.62f,
+                    argb(0xFFFFFF, 0.20f + 0.10f * intensity)
+                )
+                gfx.sprite(
+                    cv, gfx.spec, c.x - radius * 0.44f, c.y - radius * 0.50f, radius * 0.13f,
+                    argb(0xFFFFFF, 0.65f)
                 )
             }
 
-            // --- неоновая полоса загрузки под шаром ---
+            // --- тонкая неоновая полоса загрузки под шаром (2.5 dp) ---
             val barW = size.width * 0.56f
-            val barH = 6.dp.toPx()
+            val barH = 2.5.dp.toPx()
             val bx = (size.width - barW) / 2f
-            val by = max(size.height * 0.80f, c.y + radius * 1.45f)
+            val by = max(size.height * 0.82f, c.y + radius * 1.62f)
             val progress = (t / SKIP_AFTER_S).coerceIn(0f, 1f) // линейно: ровно 7 секунд
             val full = t >= SKIP_AFTER_S
             // после заполнения — плавная пульсация (период 1.6 с, старт с нуля без скачка)
@@ -321,23 +596,17 @@ fun SplashScreen(onFinished: () -> Unit) {
             val pulse = pulseRaw * pulseRaw * (3f - 2f * pulseRaw)
             val fillAlpha = if (full) 0.55f + 0.45f * pulse else 1f
             val glowBoost = if (full) 0.35f + 0.65f * pulse else 0.55f
+            val bh = if (full) barH * (1f + 0.5f * pulse) else barH
+            val bTop = by + barH / 2f - bh / 2f
+            val corner = CornerRadius(bh / 2f, bh / 2f)
 
-            val corner = CornerRadius(barH / 2f, barH / 2f)
-
-            // трек
             if (!glow) {
+                // трек
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.07f),
+                    color = Color.White.copy(alpha = 0.08f),
                     topLeft = Offset(bx, by),
                     size = Size(barW, barH),
-                    cornerRadius = corner
-                )
-                drawRoundRect(
-                    color = shell.copy(alpha = 0.35f),
-                    topLeft = Offset(bx, by),
-                    size = Size(barW, barH),
-                    cornerRadius = corner,
-                    style = Stroke(1.dp.toPx())
+                    cornerRadius = CornerRadius(barH / 2f, barH / 2f)
                 )
             }
 
@@ -349,10 +618,10 @@ fun SplashScreen(onFinished: () -> Unit) {
                     endX = bx + barW
                 )
                 if (glow) {
-                    val extra = barH * 2.4f
+                    val extra = barH * 4.5f
                     drawRoundRect(
                         brush = brush,
-                        topLeft = Offset(bx, by - extra / 2f + barH / 2f),
+                        topLeft = Offset(bx, by + barH / 2f - extra / 2f),
                         size = Size(fw, extra),
                         cornerRadius = CornerRadius(extra / 2f, extra / 2f),
                         alpha = (glowBoost * fillAlpha).coerceIn(0f, 1f)
@@ -360,34 +629,45 @@ fun SplashScreen(onFinished: () -> Unit) {
                 } else {
                     drawRoundRect(
                         brush = brush,
-                        topLeft = Offset(bx, by),
-                        size = Size(fw, barH),
+                        topLeft = Offset(bx, bTop),
+                        size = Size(fw, bh),
                         cornerRadius = corner,
                         alpha = fillAlpha.coerceIn(0f, 1f)
                     )
-                    // светлая сердцевина полосы
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = (0.28f * fillAlpha).coerceIn(0f, 1f)),
-                        topLeft = Offset(bx, by + barH * 0.28f),
-                        size = Size(fw, barH * 0.30f),
-                        cornerRadius = CornerRadius(barH * 0.15f, barH * 0.15f)
-                    )
-                    // яркая «искра» на переднем крае, пока идёт загрузка
+                    // яркая «искра» на переднем крае, пока идёт загрузка (маска, без градиента)
                     if (!full) {
-                        val hx = bx + fw
-                        val hy = by + barH / 2f
-                        drawCircle(
-                            Brush.radialGradient(
-                                0f to Color.White.copy(alpha = 0.9f),
-                                0.4f to shell.copy(alpha = 0.5f),
-                                1f to Color.Transparent,
-                                center = Offset(hx, hy),
-                                radius = barH * 2.2f
-                            ),
-                            barH * 2.2f,
-                            Offset(hx, hy)
-                        )
+                        gfx.sprite(cv, gfx.glow, bx + fw, by + barH / 2f, barH * 4.2f, argb(0xFFFFFF, 0.9f))
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Электроны с хвостами: [front] = true рисует те, что перед шаром, иначе — за шаром. */
+private fun drawElectrons(
+    cv: AndroidCanvas, g: SplashGfx, front: Boolean, glow: Boolean, u: Float,
+    coreI: Int, shellI: Int, intensity: Float
+) {
+    for (k in 0 until RING_COUNT) {
+        // от хвоста к голове: голова рисуется последней
+        for (j in TRAIL - 1 downTo 0) {
+            val idx = k * TRAIL + j
+            val z = g.ez[idx]
+            if ((z >= 0f) != front) continue
+            val f = 1f - j / TRAIL.toFloat()
+            val depth = (z + 1f) / 2f
+            val rr = (2.2f + 3.2f * f) * (0.7f + 0.3f * depth) * u
+            val rgb = if (k % 2 == 0) shellI else coreI
+            if (glow) {
+                g.sprite(cv, g.glow, g.ex[idx], g.ey[idx], rr * 2.6f, argb(rgb, 0.55f * f))
+            } else {
+                g.sprite(cv, g.glow, g.ex[idx], g.ey[idx], rr * 2.4f, argb(rgb, 0.65f * f * f + 0.1f * f))
+                if (j == 0) {
+                    g.sprite(
+                        cv, g.dot, g.ex[idx], g.ey[idx], rr * 0.9f,
+                        argb(mixWhite(rgb, 0.8f), 0.95f + 0.05f * intensity)
+                    )
                 }
             }
         }
