@@ -3,6 +3,7 @@ package com.invisible.app.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -25,6 +26,8 @@ import kotlin.random.Random
  *  - у каждого звука плавные атака и затухание, на конце буфера косинусный fade-out (без щелчков).
  */
 object AudioEngine {
+
+    private const val TAG = "SEEALL_AUDIO"
 
     private const val SR = 44100
 
@@ -153,7 +156,9 @@ object AudioEngine {
         Thread {
             try {
                 // 1) музыка заставки нужна первой: считаем с обычным приоритетом, чтобы она стартовала без опоздания
+                val t0 = System.currentTimeMillis()
                 pcmSplashMusic()
+                Log.i(TAG, "музыка заставки готова за ${System.currentTimeMillis() - t0} мс")
                 // остальное — в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
                 Thread.currentThread().priority = Thread.MIN_PRIORITY
                 pcmHomeMusic()
@@ -177,8 +182,9 @@ object AudioEngine {
                 pcmGps2()
                 pcmSotaRx()
                 pcmJoke()
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
                 // OutOfMemoryError тоже не должен ронять фоновый поток молча
+                Log.e(TAG, "warmUp: ошибка синтеза", e)
             }
         }.start()
     }
@@ -431,7 +437,9 @@ object AudioEngine {
             var track: AudioTrack? = null
             try {
                 Thread.currentThread().priority = Thread.MAX_PRIORITY
+                Log.i(TAG, "заставка: ждём музыку")
                 val samples = pcmSplashMusic()
+                Log.i(TAG, "заставка: звук готов, ${samples.size} отсчётов, запускаем")
                 val tr = buildTrack(samples, true)
                 track = tr
                 tr.write(samples, 0, samples.size)
@@ -456,7 +464,8 @@ object AudioEngine {
                     runCatching { tr.setVolume(g) }
                     Thread.sleep(40L)
                 }
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                Log.e(TAG, "заставка: музыка не запущена", e)
                 // в т.ч. OutOfMemoryError при синтезе: состояние сбрасываем, иначе музыка больше не запустится
                 runCatching { track?.release() }
                 synchronized(splashLock) {
