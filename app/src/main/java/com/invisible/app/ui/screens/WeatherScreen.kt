@@ -507,16 +507,15 @@ private fun WeatherContent() {
             }
             val minH = (screenH - barsDp - 100.dp).coerceAtLeast(480.dp)
 
-            Box(
-                Modifier
+            Column(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = minH)
+                    .defaultMinSize(minHeight = minH),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 200.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     WeatherHero(w = w, kind = kind)
 
@@ -535,30 +534,31 @@ private fun WeatherContent() {
                             Text(
                                 text = flagOf(p.countryCode),
                                 style = TextStyle(
-                                    fontSize = 54.sp,
+                                    fontSize = 44.sp,
                                     shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 4f), 10f)
                                 )
                             )
-                            Spacer(Modifier.width(16.dp))
+                            Spacer(Modifier.width(14.dp))
                             Column {
                                 if (p.country.isNotBlank()) {
                                     Text(
                                         text = p.country,
-                                        style = clearStyle(24, FontWeight.Bold, Color.White, SerifFont)
+                                        style = clearStyle(20, FontWeight.SemiBold, Color.White, SerifFont)
+                                            .copy(letterSpacing = 0.2.sp)
                                     )
                                 }
                                 if (p.city.isNotBlank()) {
                                     Text(
                                         text = p.city,
-                                        style = clearStyle(18, FontWeight.Medium, Color.White, LabelFont)
-                                            .copy(letterSpacing = 0.3.sp)
+                                        style = clearStyle(15, FontWeight.Medium, Color.White.copy(alpha = 0.92f), LabelFont)
+                                            .copy(letterSpacing = 0.4.sp)
                                     )
                                 }
                                 if (p.district.isNotBlank()) {
                                     Text(
                                         text = p.district,
-                                        style = clearStyle(16, FontWeight.Normal, Color.White.copy(alpha = 0.78f), CondFont)
-                                            .copy(letterSpacing = 0.4.sp)
+                                        style = clearStyle(13, FontWeight.Normal, Color.White.copy(alpha = 0.70f), CondFont)
+                                            .copy(letterSpacing = 0.5.sp)
                                     )
                                 }
                             }
@@ -566,11 +566,11 @@ private fun WeatherContent() {
                     }
                 }
 
+                // окно совета идёт за содержимым (без наложения), а на высоком экране прижато к низу
                 Row(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(bottom = 4.dp),
+                        .padding(top = 16.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -677,13 +677,13 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
         // водяной знак: огромная кавычка
         Text(
             text = "\u201C",
-            style = clearStyle(120, FontWeight.Bold, Color.White.copy(alpha = 0.10f), SerifFont),
+            style = clearStyle(96, FontWeight.Bold, Color.White.copy(alpha = 0.10f), SerifFont),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 14.dp, top = 0.dp)
         )
         Column(
-            modifier = Modifier.padding(start = 22.dp, end = 18.dp, top = 14.dp, bottom = 16.dp)
+            modifier = Modifier.padding(start = 22.dp, end = 18.dp, top = 14.dp, bottom = 14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -697,14 +697,14 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "СОВЕТ СИНОПТИКА",
-                    style = clearStyle(12, FontWeight.Bold, c1, LabelFont).copy(letterSpacing = 1.6.sp)
+                    style = clearStyle(11, FontWeight.Bold, c1, LabelFont).copy(letterSpacing = 1.8.sp)
                 )
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = text,
-                style = clearStyle(20, FontWeight.Normal, Color.White, SerifFont)
-                    .copy(lineHeight = 28.sp, fontStyle = FontStyle.Italic)
+                style = clearStyle(16, FontWeight.Normal, Color.White, SerifFont)
+                    .copy(lineHeight = 23.sp, fontStyle = FontStyle.Italic, letterSpacing = 0.15.sp)
             )
             Spacer(Modifier.height(12.dp))
             Box(
@@ -739,21 +739,20 @@ private fun DateTimeWidget() {
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = timeFmt.format(date),
-            style = clearStyle(30, FontWeight.Normal, Color.White, CondFont)
-                .copy(letterSpacing = 1.sp, fontFeatureSettings = "tnum")
+            style = clearStyle(24, FontWeight.Light, Color.White, CondFont)
+                .copy(letterSpacing = 1.2.sp, fontFeatureSettings = "tnum")
         )
         Text(
             text = dateFmt.format(date),
-            style = clearStyle(15, FontWeight.Medium, Color.White.copy(alpha = 0.85f), LabelFont)
-                .copy(letterSpacing = 0.5.sp)
+            style = clearStyle(13, FontWeight.Medium, Color.White.copy(alpha = 0.80f), LabelFont)
+                .copy(letterSpacing = 0.6.sp)
         )
     }
 }
@@ -806,7 +805,7 @@ private fun WeatherHero(
                 .fillMaxSize()
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen
-                    alpha = 0.76f   // подложка погоды чуть прозрачнее
+                    alpha = 0.55f   // подложка погоды прозрачная
                 }
                 .drawWithContent {
                     drawContent()
@@ -838,9 +837,9 @@ private fun WeatherHero(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.Black.copy(alpha = 0.38f),
-                                Color.Black.copy(alpha = 0.06f),
-                                Color.Black.copy(alpha = 0.50f)
+                                Color.Black.copy(alpha = 0.18f),
+                                Color.Black.copy(alpha = 0.00f),
+                                Color.Black.copy(alpha = 0.26f)
                             )
                         )
                     )
@@ -854,13 +853,13 @@ private fun WeatherHero(
         ) {
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(tempText(w.tempC), style = shadowed(76, FontWeight.Normal, font = DisplayFont))
+                Text(tempText(w.tempC), style = shadowed(62, FontWeight.Light, font = DisplayFont).copy(letterSpacing = (-1).sp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.padding(bottom = 7.dp)) {
-                    Text(WeatherTools.describe(w.code), style = shadowed(19, FontWeight.Medium))
+                    Text(WeatherTools.describe(w.code), style = shadowed(16, FontWeight.Medium).copy(letterSpacing = 0.3.sp))
                     Text(
                         "Ощущается как ${tempText(w.feelsC)}  ·  ветер ${Math.round(w.windKmh)} км/ч",
-                        style = shadowed(15, FontWeight.Normal, font = CondFont)
+                        style = shadowed(13, FontWeight.Normal, font = CondFont).copy(letterSpacing = 0.3.sp)
                     )
                 }
             }

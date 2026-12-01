@@ -62,6 +62,43 @@ object AudioEngine {
      * Раньше замок был общий на весь кэш, и главный поток замирал (фризы заставки),
      * пока фоновый поток считал длинную музыку.
      */
+    @Volatile
+    private var diskDir: java.io.File? = null
+
+    /** Папка кэша приложения: длинная музыка сохраняется на диск и при следующих запусках стартует мгновенно. */
+    fun init(context: android.content.Context) {
+        diskDir = context.applicationContext.cacheDir
+    }
+
+    private val persistent = setOf("splashgroove4", "homeambient")
+
+    private fun readDisk(name: String): ShortArray? {
+        val d = diskDir ?: return null
+        if (name !in persistent) return null
+        return try {
+            val f = java.io.File(d, "snd_$name.pcm")
+            if (!f.exists()) null else {
+                val sb = java.nio.ByteBuffer.wrap(f.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                ShortArray(sb.remaining()).also { sb.get(it) }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeDisk(name: String, data: ShortArray) {
+        val d = diskDir ?: return
+        if (name !in persistent) return
+        try {
+            val bb = java.nio.ByteBuffer.allocate(data.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.asShortBuffer().put(data)
+            val tmp = java.io.File(d, "snd_$name.tmp")
+            tmp.writeBytes(bb.array())
+            tmp.renameTo(java.io.File(d, "snd_$name.pcm"))
+        } catch (_: Exception) {
+        }
+    }
+
     private fun memo(name: String, build: () -> ShortArray): ShortArray {
         val hit = cache[name]
         if (hit != null) return hit
@@ -71,7 +108,7 @@ object AudioEngine {
             if (again != null) {
                 again
             } else {
-                val made = build()
+                val made = readDisk(name) ?: build().also { writeDisk(name, it) }
                 cache[name] = made
                 made
             }
@@ -103,16 +140,16 @@ object AudioEngine {
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
     private fun pcmJoke() = cached("joke", 0.45 * WIDGET_GAIN) { genJokeButton() }
     private fun pcmHomeMusic() = cachedStereo("homeambient", HOME_MUSIC_LEVEL) { genHomeAmbient() }
-    private fun pcmSplashMusic() = cachedStereo("splashgroove3d", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
+    private fun pcmSplashMusic() = cachedStereo("splashgroove4", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
 
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
         Thread {
             try {
-                // синтез идёт в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
-                Thread.currentThread().priority = Thread.MIN_PRIORITY
-                // 1) музыка заставки нужна первой, затем джаз главного экрана
+                // 1) музыка заставки нужна первой: считаем с обычным приоритетом, чтобы она стартовала без опоздания
                 pcmSplashMusic()
+                // остальное — в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
+                Thread.currentThread().priority = Thread.MIN_PRIORITY
                 pcmHomeMusic()
                 // 2) короткие звуки кнопок
                 cached("click") { genClick() }
@@ -386,6 +423,7 @@ object AudioEngine {
         Thread {
             var track: AudioTrack? = null
             try {
+                Thread.currentThread().priority = Thread.MAX_PRIORITY
                 val samples = pcmSplashMusic()
                 val tr = buildTrack(samples, true)
                 track = tr
@@ -403,7 +441,7 @@ object AudioEngine {
                     return@Thread
                 }
                 tr.play()
-                val steps = 50
+                val steps = 8
                 for (s in 1..steps) {
                     val alive = synchronized(splashLock) { gen == splashGen }
                     if (!alive) break
@@ -1743,9 +1781,11 @@ object AudioEngine {
                     placed(dL, dR, tk, 0.25, 0.46) { addSnare(it, 0.0, 0.34, rnd) }
                     placed(wL, wR, tk, 0.25, 0.54) { addSnare(it, 0.0, 0.22, rnd) }
                 }
-                // хэт на восьмых, лёгкий «пинг-понг» по панораме
+                // хэт на восьмых, лёгкий «пинг-понг» по панораме, плюс тихие шестнадцатые между ними
                 val hv = if (k % 2 == 0) 0.16 else 0.11
                 placed(dL, dR, tk + 0.5 * beat, 0.08, if (k % 2 == 0) 0.35 else 0.65) { addHat(it, 0.0, hv, rnd) }
+                placed(dL, dR, tk + 0.25 * beat, 0.08, 0.45) { addHat(it, 0.0, 0.055, rnd) }
+                placed(dL, dR, tk + 0.75 * beat, 0.08, 0.55) { addHat(it, 0.0, 0.065, rnd) }
                 // проходная дробь на 16-х перед повтором петли
                 if (b == 3 && k == 3) {
                     placed(dL, dR, tk + 0.75 * beat, 0.08, 0.60) { addHat(it, 0.0, 0.10, rnd) }
@@ -1760,6 +1800,18 @@ object AudioEngine {
                     placed(dL, dR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.50) }
                     placed(wL, wR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.22) }
                 }
+            }
+            // синкопированная «подкрутка» бочки: ритм становится бодрее
+            val ghost = if (b % 2 == 0) 1.75 else 2.75
+            if (b != 3) placed(dL, dR, t0 + ghost * beat, 0.40, 0.5) { addKick(it, 0.0, 0.45) }
+            // новый инструмент — маримба: короткий синкопированный рифф по нотам аккорда
+            val mPos = doubleArrayOf(0.0, 0.75, 1.5, 2.0, 2.75, 3.25, 3.5)
+            val mIdx = intArrayOf(0, 2, 1, 2, 0, 1, 2)
+            for (j in mPos.indices) {
+                val fm = arps[b][mIdx[j]]
+                val pan = if (j % 2 == 0) 0.32 else 0.68
+                placedPluck(dL, dR, t0 + mPos[j] * beat, pan, fm, 0.36, 0.105, 7.5, 0.35)
+                placedPluck(wL, wR, t0 + mPos[j] * beat, pan, fm, 0.36, 0.060, 7.5, 0.35)
             }
             // пэд: расстроен влево/вправо, плюс «воздушная» октава
             for (f in pads[b]) {

@@ -100,6 +100,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 import kotlin.random.Random
 import androidx.compose.ui.graphics.drawscope.translate
 import com.invisible.app.data.system.GeoCountry
@@ -1118,7 +1119,7 @@ private fun DrawScope.drawSpace(
     }
 
     // геометрия Земли: базовая (вся планета) и приближенная
-    val r0 = min(w * 0.33f, h * 0.29f) * (1f - 0.20f * shift)
+    val r0 = min(w * 0.28f, h * 0.27f) * (1f - 0.20f * shift)
     val c0 = Offset(w / 2f, h * (0.46f - 0.20f * shift))
     val bigK = (0.42f * min(w, h * 0.85f) / (r0 * max(zoomAlpha, 0.012f))).coerceIn(1.6f, 26f)
     val zoomScale = exp(ln(bigK) * zoomT)
@@ -1137,7 +1138,17 @@ private fun DrawScope.drawSpace(
     val sats = List(3) { gpsSatAt(it, orbit, showT) }
     val satK = 1f - gpsSmooth(zoomT * 3f)
     val alive = sats.withIndex().filter { (i, s) -> (i == 0 || s.wgt > 0.004f) }
-    fun screen(v: GpsV3): Offset = Offset(c0.x + v.x * r0, c0.y + v.y * r0)
+    // мягкое «ограничение» траекторий: спутники всегда остаются внутри экрана и не уходят за край
+    val limX = ((w / 2f) / r0 - 0.42f).coerceAtLeast(0.9f)
+    val limY = (min(c0.y, h - c0.y) / r0 - 0.42f).coerceAtLeast(0.9f)
+    fun soft(v: Float, lim: Float): Float {
+        val a = abs(v)
+        val k = lim * 0.6f
+        if (a <= k) return v
+        val m = k + (lim - k) * tanh((a - k) / (lim - k))
+        return if (v < 0f) -m else m
+    }
+    fun screen(v: GpsV3): Offset = Offset(c0.x + soft(v.x, limX) * r0, c0.y + soft(v.y, limY) * r0)
     val sat0 = sats[0]
 
     drawGpsEarth(earth, clock * 3f, glowOn, geo, zoomScale, if (zoomT > 0.02f) countryIso else null, gpsSmooth(zoomT * 2f), tw)
@@ -1291,15 +1302,17 @@ private fun DrawScope.drawSpace(
     // спутники поверх: сначала дальние, затем ближние
     if (satK > 0.05f) {
         for ((i, s) in alive.sortedBy { it.value.v.z }) {
-            if (!s.vis && s.v.z < 0f) continue
-            drawGpsSatellite(
-                screen(s.v),
-                r0 * 0.15f * s.sc * satK,
-                s.roll * 0.2f,
-                glowOn,
-                tw + i * 0.31f,
-                GPS_SAT_COLORS[i]
-            )
+            val hidden = !s.vis && s.v.z < 0f
+            val szS = r0 * 0.15f * s.sc * satK * (if (hidden) 0.85f else 1f)
+            if (hidden) {
+                // за Землёй спутник не исчезает: он просвечивает приглушённо
+                val layerPaint = androidx.compose.ui.graphics.Paint().apply { alpha = 0.42f }
+                drawContext.canvas.saveLayer(Rect(0f, 0f, size.width, size.height), layerPaint)
+                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
+                drawContext.canvas.restore()
+            } else {
+                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
+            }
         }
     }
 }

@@ -586,7 +586,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             val barW = size.width * 0.56f
             val barH = 2.5.dp.toPx()
             val bx = (size.width - barW) / 2f
-            val by = max(size.height * 0.82f, c.y + radius * 1.62f)
+            val by = max(size.height * 0.93f, c.y + radius * 1.62f)   // полоса у самого низа экрана
             val progress = (t / SKIP_AFTER_S).coerceIn(0f, 1f) // линейно: ровно 7 секунд
             val full = t >= SKIP_AFTER_S
             // после заполнения — плавная пульсация (период 1.6 с, старт с нуля без скачка)
