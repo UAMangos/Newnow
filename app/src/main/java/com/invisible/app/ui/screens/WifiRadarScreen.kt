@@ -114,6 +114,7 @@ private val LanColor = Color(0xFF00FF9D)
 private const val TWO_PI = (2.0 * PI).toFloat()
 private const val SCAN_MS = 3000L
 private const val SLEEP_LOOP_MS = 8000L
+private const val RESULT_MS = 7000L
 
 // ============================================================================
 //  Данные для списков во всплывающих окнах
@@ -941,28 +942,11 @@ private fun <T> SleepScanScreen(
         stage = ScanStage.DONE
     }
 
-    ScreenScaffold(title = if (inlineTitle) "" else title, onBack = onBack, accent = accent) {
+    ScreenScaffold(title = "", onBack = onBack, accent = accent) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (inlineTitle) {
-                // заголовок строго в одну строчку, без переноса
-                Text(
-                    text = title,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                    style = BodyStyle.copy(
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        shadow = Shadow(accent.copy(alpha = 0.8f), blurRadius = 14f)
-                    )
-                )
-            }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.TopCenter) {
                 device(stage != ScanStage.SLEEP, boost, c1, c2)
@@ -974,39 +958,55 @@ private fun <T> SleepScanScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            // подпись только во время поиска (надписи «устройство спит» больше нет)
             Text(
-                text = if (stage == ScanStage.SCAN) "сканирую…" else if (stage == ScanStage.SLEEP) "устройство спит" else "готово",
+                text = if (stage == ScanStage.SCAN) "сканирую…" else "",
                 style = CaptionStyle.copy(fontSize = 14.sp),
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(14.dp))
-            VolumeButton(
-                text = startText,
-                color = accent,
-                enabled = stage == ScanStage.SLEEP
-            ) {
-                token = 1
+            // Кнопка есть только пока устройство спит. После нажатия она исчезает; когда окно результатов
+            // закрылось и устройство снова уснуло, вместо «начать…» появляется кнопка повторного поиска.
+            Box(Modifier.fillMaxWidth().height(58.dp), contentAlignment = Alignment.Center) {
+                if (stage == ScanStage.SLEEP) {
+                    VolumeButton(
+                        text = if (token == 0) startText else rescanText,
+                        color = if (token == 0) accent else boostColor
+                    ) {
+                        token += 1
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
         }
     }
 
+    // окно результатов исчезает через 7 секунд (или раньше, по касанию экрана),
+    // после чего устройство снова засыпает
+    LaunchedEffect(stage) {
+        if (stage == ScanStage.DONE) {
+            delay(RESULT_MS)
+            stage = ScanStage.SLEEP
+        }
+    }
+
     if (stage == ScanStage.DONE) {
         Dialog(
-            onDismissRequest = {
-                stage = ScanStage.SLEEP
-                token = 0
-            },
-            properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+            onDismissRequest = { stage = ScanStage.SLEEP },
+            properties = DialogProperties(dismissOnClickOutside = true, usePlatformDefaultWidth = false)
         ) {
             val shape = RoundedCornerShape(18.dp)
-            // единая плотная тёмная подкладка для заголовка и списка
+            // единая плотная тёмная подкладка для заголовка и списка; касание в любом месте закрывает окно
             Column(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .clip(shape)
                     .background(Color(0xFF060D14).copy(alpha = 0.92f), shape)
                     .border(1.dp, c1.copy(alpha = 0.6f), shape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { stage = ScanStage.SLEEP }
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -1029,12 +1029,6 @@ private fun <T> SleepScanScreen(
                     } else {
                         results.forEach { row(it) }
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                // компактная объёмная кнопка — не на всю ширину
-                VolumeButton(text = rescanText, color = if (boosted) accent else boostColor) {
-                    token += 1
-                    stage = ScanStage.SCAN
                 }
             }
         }
