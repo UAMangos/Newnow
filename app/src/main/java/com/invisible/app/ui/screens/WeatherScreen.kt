@@ -22,6 +22,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -413,10 +422,7 @@ private fun WeatherContent() {
     var state by remember { mutableStateOf<WState>(WState.Loading) }
     var place by remember { mutableStateOf<PlaceUi?>(null) }
     var joke by remember { mutableStateOf("") }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    val dateFmt = remember { SimpleDateFormat("d MMMM, EEEE", RU) }
-    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", RU) }
 
     val cycle = rememberInfiniteTransition(label = "weatherCycle")
     val phase by cycle.animateFloat(
@@ -425,14 +431,6 @@ private fun WeatherContent() {
         animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
         label = "weatherPhase"
     )
-
-    // живые часы
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000)
-        }
-    }
 
     // автообновление: сразу при открытии экрана, затем каждые 10 минут.
     // Если не вышло, тихо пробуем снова через 20 секунд (прежние данные остаются на экране).
@@ -497,98 +495,89 @@ private fun WeatherContent() {
             val report = s.report
             val w = report.weather
             val kind = WeatherTools.sceneOf(w.code)
-            val date = Date(now)
 
             // фоновый звук погоды; при выходе с экрана плавно гаснет
             WeatherSound(kind)
 
-            // «нажми» стоит в правом нижнем углу экрана; если высота ограничена — контент прокручивается
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val bounded = constraints.hasBoundedHeight
-                Box(if (bounded) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (bounded) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                            .padding(bottom = 56.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        WeatherHero(
-                            w = w,
-                            kind = kind,
-                            dateText = dateFmt.format(date),
-                            timeText = timeFmt.format(date)
-                        )
+            // окно «совет синоптика» и круглая кнопка стоят в самом низу экрана
+            val density = LocalDensity.current
+            val screenH = LocalConfiguration.current.screenHeightDp.dp
+            val barsDp = with(density) {
+                (WindowInsets.statusBars.getTop(this) + WindowInsets.navigationBars.getBottom(this)).toDp()
+            }
+            val minH = (screenH - barsDp - 100.dp).coerceAtLeast(480.dp)
 
-                        // локация без рамки: флаг, страна, город, район
-                        val p = place
-                        if (p != null && p.isUsable()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = flagOf(p.countryCode),
-                                    style = TextStyle(
-                                        fontSize = 54.sp,
-                                        shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 4f), 10f)
-                                    )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = minH)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 200.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    WeatherHero(w = w, kind = kind)
+
+                    // дата и время: отдельный прозрачный виджет под погодой
+                    DateTimeWidget()
+
+                    // локация без рамки: флаг, страна, город, район
+                    val p = place
+                    if (p != null && p.isUsable()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = flagOf(p.countryCode),
+                                style = TextStyle(
+                                    fontSize = 54.sp,
+                                    shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 4f), 10f)
                                 )
-                                Spacer(Modifier.width(16.dp))
-                                Column {
-                                    if (p.country.isNotBlank()) {
-                                        Text(
-                                            text = p.country,
-                                            style = clearStyle(24, FontWeight.Bold, Color.White, SerifFont)
-                                        )
-                                    }
-                                    if (p.city.isNotBlank()) {
-                                        Text(
-                                            text = p.city,
-                                            style = clearStyle(18, FontWeight.Medium, Color.White, LabelFont)
-                                                .copy(letterSpacing = 0.3.sp)
-                                        )
-                                    }
-                                    if (p.district.isNotBlank()) {
-                                        Text(
-                                            text = p.district,
-                                            style = clearStyle(16, FontWeight.Normal, Color.White.copy(alpha = 0.78f), CondFont)
-                                                .copy(letterSpacing = 0.4.sp)
-                                        )
-                                    }
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Column {
+                                if (p.country.isNotBlank()) {
+                                    Text(
+                                        text = p.country,
+                                        style = clearStyle(24, FontWeight.Bold, Color.White, SerifFont)
+                                    )
+                                }
+                                if (p.city.isNotBlank()) {
+                                    Text(
+                                        text = p.city,
+                                        style = clearStyle(18, FontWeight.Medium, Color.White, LabelFont)
+                                            .copy(letterSpacing = 0.3.sp)
+                                    )
+                                }
+                                if (p.district.isNotBlank()) {
+                                    Text(
+                                        text = p.district,
+                                        style = clearStyle(16, FontWeight.Normal, Color.White.copy(alpha = 0.78f), CondFont)
+                                            .copy(letterSpacing = 0.4.sp)
+                                    )
                                 }
                             }
                         }
-
-                        // совет синоптика без рамки
-                        val jokeColor = neonColor(phase + 0.35f)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                        ) {
-                            Text(
-                                text = "совет синоптика",
-                                style = clearStyle(15, FontWeight.SemiBold, jokeColor, LabelFont)
-                                    .copy(letterSpacing = 0.6.sp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = joke,
-                                style = clearStyle(20, FontWeight.Normal, Color.White, SerifFont)
-                                    .copy(lineHeight = 29.sp, fontStyle = FontStyle.Italic)
-                            )
-                        }
                     }
+                }
 
-                    CompactNeonButton(
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AdviceFrame(text = joke, phase = phase, modifier = Modifier.weight(1f))
+                    RoundTipButton(
                         text = "нажми",
-                        color = neonColor(phase + 0.35f),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 20.dp, bottom = 12.dp)
+                        color = neonColor(phase + 0.35f)
                     ) {
                         AudioEngine.playJokeButton()
                         joke = WeatherJokes.pick(context, w.tempC, kind, w.windKmh, joke)
@@ -611,25 +600,108 @@ private fun clearStyle(
     fontWeight = weight
 )
 
-/** Небольшая неоновая кнопка-«таблетка». */
+/** Круглая неоновая кнопка. */
 @Composable
-private fun CompactNeonButton(
+private fun RoundTipButton(
     text: String,
     color: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(color.copy(alpha = 0.16f))
-            .border(1.2.dp, color, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .size(68.dp)
+            .drawBehind {
+                drawCircle(
+                    Brush.radialGradient(listOf(color.copy(alpha = 0.35f), Color.Transparent), radius = size.minDimension * 0.85f),
+                    radius = size.minDimension * 0.85f
+                )
+            }
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.34f), color.copy(alpha = 0.10f))
+                )
+            )
+            .border(1.6.dp, color, CircleShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, style = clearStyle(13, FontWeight.SemiBold, Color.White, LabelFont))
+        Text(text, style = clearStyle(14, FontWeight.SemiBold, Color.White, LabelFont))
+    }
+}
+
+/** Окно «совет синоптика»: рамка по краям переливается всеми цветами радуги. */
+@Composable
+private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(22.dp)
+    val hue = phase * 360f
+    val rainbow = List(7) { i -> Color.hsv((hue + i * 60f) % 360f, 0.85f, 1f) }
+    val label = neonColor(phase + 0.35f)
+    Column(
+        modifier = modifier
+            .drawBehind {
+                // мягкое свечение рамки
+                drawRoundRect(
+                    brush = Brush.sweepGradient(rainbow),
+                    cornerRadius = CornerRadius(22.dp.toPx()),
+                    alpha = 0.28f,
+                    style = Stroke(9.dp.toPx())
+                )
+            }
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.38f))
+            .border(2.dp, Brush.sweepGradient(rainbow), shape)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        Text(
+            text = "совет синоптика",
+            style = clearStyle(15, FontWeight.SemiBold, label, LabelFont).copy(letterSpacing = 0.6.sp)
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = text,
+            style = clearStyle(19, FontWeight.Normal, Color.White, SerifFont)
+                .copy(lineHeight = 27.sp, fontStyle = FontStyle.Italic)
+        )
+    }
+}
+
+/** Дата и время: отдельный прозрачный виджет под погодой, свои часы. */
+@Composable
+private fun DateTimeWidget() {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val dateFmt = remember { SimpleDateFormat("d MMMM, EEEE", RU) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", RU) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val date = Date(now)
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = timeFmt.format(date),
+            style = clearStyle(30, FontWeight.Normal, Color.White, CondFont)
+                .copy(letterSpacing = 1.sp, fontFeatureSettings = "tnum")
+        )
+        Text(
+            text = dateFmt.format(date),
+            style = clearStyle(15, FontWeight.Medium, Color.White.copy(alpha = 0.85f), LabelFont)
+                .copy(letterSpacing = 0.5.sp)
+        )
     }
 }
 
@@ -653,9 +725,7 @@ private fun WeatherSound(kind: SceneKind) {
 @Composable
 private fun WeatherHero(
     w: WeatherData,
-    kind: SceneKind,
-    dateText: String,
-    timeText: String
+    kind: SceneKind
 ) {
     // белый текст с тёмной тенью: читается и на ярком, и на тёмном небе
     fun shadowed(
@@ -681,7 +751,10 @@ private fun WeatherHero(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    alpha = 0.76f   // подложка погоды чуть прозрачнее
+                }
                 .drawWithContent {
                     drawContent()
                     drawRect(
@@ -726,8 +799,6 @@ private fun WeatherHero(
                 .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 28.dp)
         ) {
-            Text(dateText, style = shadowed(15, FontWeight.Medium).copy(letterSpacing = 0.5.sp))
-            Text(timeText, style = shadowed(28, FontWeight.Normal, tabular = true, font = CondFont).copy(letterSpacing = 1.sp))
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(tempText(w.tempC), style = shadowed(76, FontWeight.Normal, font = DisplayFont))

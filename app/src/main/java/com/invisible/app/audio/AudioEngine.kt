@@ -95,9 +95,9 @@ object AudioEngine {
     private fun pcmLan2() = cachedStereo("lan2", 0.52) { genLanScan2() }
     private fun pcmGps1() = cachedStereo("gpsx1", 0.55) { genGpsExchange1() }
     private fun pcmGps2() = cachedStereo("gpsx2", 0.58) { genGpsExchange2() }
-    private fun pcmSotaRx() = cached("sotarx", 0.50) { genSotaReceive() }
-    private fun pcmWeather(kind: String) = cached("weather_$kind", 0.34) { genWeather(kind) }
-    private fun pcmJoke() = cached("joke", 0.55) { genJokeButton() }
+    private fun pcmSotaRx() = cached("sotarx", 0.42) { genSotaReceive() }
+    private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24) { genWeather(kind) }
+    private fun pcmJoke() = cached("joke", 0.45) { genJokeButton() }
     private fun pcmHomeMusic() = cached("homejazz", HOME_MUSIC_LEVEL) { genHomeJazz() }
     private fun pcmSplashMusic() = cached("splashgroove", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
 
@@ -119,7 +119,7 @@ object AudioEngine {
                 cached("wifisearch", 0.60) { genWifiSearch() }
                 cached("gpslink", 0.55) { genGpsLink() }
                 cached("share", 0.60) { genShareChime() }
-                cached("sota", 0.55) { genSotaPulse() }
+                cached("sota", 0.45) { genSotaPulse() }
                 for (k in TILE_CHORDS.indices) cached("tile$k", 0.50) { genTile(k) }
                 pcmSleep()
                 pcmWifi1()
@@ -176,7 +176,7 @@ object AudioEngine {
 
     /** Передача сигнала SOTA: плавный радиоимпульс от вышки и мягкий «приём» на телефоне. */
     fun dataTransfer() {
-        if (enabled) playLazy { cached("sota", 0.55) { genSotaPulse() } }
+        if (enabled) playLazy { cached("sota", 0.45) { genSotaPulse() } }
     }
 
     /**
@@ -942,12 +942,15 @@ object AudioEngine {
      */
     private fun genSotaPulse(): DoubleArray {
         val buf = DoubleArray((3.0 * SR).toInt())
-        addGlide(buf, 0.00, 220.0, 523.25, 1.75, 0.42, 0.55, 0.45)
-        addGlide(buf, 0.10, 330.0, 659.25, 1.65, 0.15, 0.60, 0.45)
-        addVelvet(buf, 1.62, 392.00, 1.2, 0.22, 0.05, 0.15, 0.50, 0.80)   // G4
-        addVelvet(buf, 1.66, 587.33, 1.1, 0.14, 0.05, 0.15, 0.50, 0.80)   // D5
-        val r = reverb(buf, 0.40, 0.9, 0.74)
-        softLowpass(r, 2000.0, 2)
+        // медленные низкие волны с долгой атакой и долгим спадом: без резких фронтов
+        addGlide(buf, 0.00, 196.0, 349.23, 2.20, 0.26, 1.00, 0.95)
+        addGlide(buf, 0.20, 246.94, 440.0, 2.10, 0.10, 1.05, 0.95)
+        addVelvet(buf, 1.58, 392.00, 1.3, 0.14, 0.18, 0.25, 0.55, 0.90, 0.0)   // G4
+        addVelvet(buf, 1.64, 493.88, 1.2, 0.08, 0.18, 0.25, 0.55, 0.90, 0.0)   // B4
+        val r = reverb(buf, 0.45, 0.9, 0.78)
+        highpass(r, 120.0, 2)
+        softLowpass(r, 1300.0, 3)
+        fadeEnd(r, 0.35)
         return r
     }
 
@@ -1446,13 +1449,13 @@ object AudioEngine {
      */
     private fun genSotaReceive(): DoubleArray {
         val buf = DoubleArray((2.0 * SR).toInt())
-        addAirSweep(buf, 0.00, 0.50, 650.0, 1000.0, 0.14, 71L)
-        addGlide(buf, 0.00, 293.66, 392.00, 0.95, 0.34, 0.12, 0.35)
-        addVelvet(buf, 0.38, 392.00, 1.5, 0.26, 0.05, 0.20, 0.50, 0.90)   // G4
-        addVelvet(buf, 0.40, 587.33, 1.4, 0.13, 0.05, 0.20, 0.50, 0.90)   // D5
-        addVelvet(buf, 0.38, 196.00, 1.5, 0.14, 0.06, 0.20, 0.50, 0.90, 0.0)   // G3, тёплое тело
-        val r = reverb(buf, 0.45, 0.9, 0.76)
-        finishSoft(r, 115.0, 1700.0, 2, 0.30)
+        addAirSweep(buf, 0.00, 0.70, 600.0, 850.0, 0.05, 71L)
+        addGlide(buf, 0.00, 261.63, 349.23, 1.10, 0.20, 0.35, 0.50)
+        addVelvet(buf, 0.38, 349.23, 1.5, 0.16, 0.14, 0.25, 0.55, 0.95)   // F4
+        addVelvet(buf, 0.42, 523.25, 1.4, 0.07, 0.14, 0.25, 0.55, 0.95)   // C5
+        addVelvet(buf, 0.38, 174.61, 1.5, 0.09, 0.16, 0.25, 0.55, 0.95, 0.0)   // F3
+        val r = reverb(buf, 0.48, 0.9, 0.78)
+        finishSoft(r, 115.0, 1300.0, 3, 0.40)
         return r
     }
 
@@ -1461,16 +1464,17 @@ object AudioEngine {
      * лёгкий стеклянный обертон, реверберация. Всё ниже ~2.4 кГц, без резких атак.
      */
     private fun genJokeButton(): DoubleArray {
-        val buf = DoubleArray((1.5 * SR).toInt())
-        val notes = doubleArrayOf(523.25, 659.25, 783.99, 987.77)
+        val buf = DoubleArray((2.2 * SR).toInt())
+        // нежный перелив: три мягких тона вверх с плавным нарастанием (без щелчка и «капель»)
+        val notes = doubleArrayOf(392.00, 493.88, 587.33)   // G4 B4 D5
         for (k in notes.indices) {
-            addPluck(buf, 0.07 * k, notes[k], 1.0, 0.30 - 0.03 * k, 5.0, 0.06)
+            addVelvet(buf, 0.16 * k, notes[k], 1.5, 0.17 - 0.03 * k, 0.14, 0.25, 0.55, 0.95, 0.0)
         }
-        addVelvet(buf, 0.00, 261.63, 1.1, 0.10, 0.03, 0.15, 0.40, 0.60, 0.0)
-        val r = reverb(buf, 0.36, 0.9, 0.76)
+        addSwell(buf, 0.00, 1.8, 196.0, 0.05)
+        val r = reverb(buf, 0.42, 0.9, 0.78)
         highpass(r, 140.0, 2)
-        softLowpass(r, 2400.0, 2)
-        fadeEnd(r, 0.25)
+        softLowpass(r, 1700.0, 3)
+        fadeEnd(r, 0.45)
         return r
     }
 

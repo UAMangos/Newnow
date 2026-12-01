@@ -380,91 +380,115 @@ private fun DrawScope.drawSota(
         return tw + (bw - tw) * f
     }
     val levels = floatArrayOf(0.14f, 0.30f, 0.46f, 0.62f, 0.78f, 0.92f).map { topY + (ground - topY) * it }
-    val bdx = w * 0.028f   // смещение задних граней — объём
-    val bdy = h * 0.018f
+    // ---- вращение ВСЕЙ вышки при передаче: разгон, два оборота, мягкая остановка ----
+    val spinP = smooth01(ms / (SOTA_PULSE_MS + 600f))
+    val towerBase = spinP * 4f * pi
+    val twist = sin(spinP * pi) * 1.1f            // верх закручивается относительно основания, как штопор
+    val spinGlow = sin(spinP * pi).coerceIn(0f, 1f)
+    val ys = ArrayList<Float>(8).apply { add(topY); addAll(levels); add(ground) }
+    val nSeg = ys.size - 1
 
-    // задние рёбра (глубина)
-    for (side in intArrayOf(-1, 1)) {
-        drawLine(
-            Color(0xFF8A6A2A).copy(alpha = 0.40f),
-            Offset(tx + side * tw + bdx, topY - bdy),
-            Offset(tx + side * bw + bdx, ground - bdy),
-            strokeWidth = 2.2f * u
-        )
+    fun legAng(k: Int, y: Float): Float {
+        val f = ((y - topY) / (ground - topY)).coerceIn(0f, 1f)
+        return towerBase + pi / 4f + k * pi / 2f + twist * (1f - f)
     }
-    for (i in 0 until levels.size - 1) {
-        val ya = levels[i]
-        val yb = levels[i + 1]
-        drawLine(
-            Color(0xFF8A6A2A).copy(alpha = 0.28f),
-            Offset(tx - half(ya) + bdx, ya - bdy), Offset(tx + half(yb) + bdx, yb - bdy), strokeWidth = 1f * u
-        )
+    fun legPt(k: Int, y: Float): Offset {
+        val a = legAng(k, y)
+        val r = half(y) * 1.414f
+        return Offset(tx + r * sin(a), y + r * cos(a) * 0.22f)
     }
-    // перемычки между передними и задними рёбрами
-    for (y in levels) {
-        drawLine(Color(0xFFC49A3C).copy(alpha = 0.30f), Offset(tx - half(y), y), Offset(tx - half(y) + bdx, y - bdy), strokeWidth = 1f * u)
-        drawLine(Color(0xFFC49A3C).copy(alpha = 0.30f), Offset(tx + half(y), y), Offset(tx + half(y) + bdx, y - bdy), strokeWidth = 1f * u)
-    }
+    fun legDepth(k: Int, y: Float): Float = cos(legAng(k, y))
 
-    // передняя грань — полупрозрачная заливка с градиентом
-    val face = Path().apply {
-        moveTo(tx - tw, topY)
-        lineTo(tx + tw, topY)
-        lineTo(tx + bw, ground)
-        lineTo(tx - bw, ground)
-        close()
-    }
-    drawPath(face, Brush.verticalGradient(listOf(color.copy(alpha = 0.04f), color.copy(alpha = 0.16f)), startY = topY, endY = ground))
+    val gold = Color(0xFFE9C46A)
+    val goldDark = Color(0xFFB07A1F)
 
-    // раскосы (крест-накрест)
-    for (i in 0 until levels.size - 1) {
-        val ya = levels[i]
-        val yb = levels[i + 1]
-        val c1 = Color(0xFFE9C46A)
-        drawLine(c1.copy(alpha = 0.75f), Offset(tx - half(ya), ya), Offset(tx + half(yb), yb), strokeWidth = 1.3f * u)
-        drawLine(Color(0xFFB07A1F).copy(alpha = 0.85f), Offset(tx + half(ya), ya), Offset(tx - half(yb), yb), strokeWidth = 1.3f * u)
-    }
-    // поперечные балки
-    for (y in levels) {
-        drawLine(Color(0xFFF4D58D).copy(alpha = 0.9f), Offset(tx - half(y), y), Offset(tx + half(y), y), strokeWidth = 2f * u)
-    }
-    // основные рёбра: «цилиндр» — тёмная основа + светлая полоска
-    for (side in intArrayOf(-1, 1)) {
-        val a = Offset(tx + side * tw, topY)
-        val b = Offset(tx + side * bw, ground)
-        drawLine(Color(0xFF6B4B12), a, b, strokeWidth = 4.2f * u, cap = StrokeCap.Round)
-        drawLine(
-            if (side < 0) Color(0xFFFFE9A8) else Color(0xFFB88A2E),
-            Offset(a.x - 0.8f * u, a.y), Offset(b.x - 0.8f * u, b.y),
-            strokeWidth = 1.5f * u
-        )
+    // грани: от дальней к ближней
+    val faceOrder = (0..3).sortedBy { k -> legDepth(k, (topY + ground) / 2f) + legDepth((k + 1) % 4, (topY + ground) / 2f) }
+    for (k in faceOrder) {
+        val k2 = (k + 1) % 4
+        val ymid = (topY + ground) / 2f
+        val vis = (0.5f + 0.25f * (legDepth(k, ymid) + legDepth(k2, ymid))).coerceIn(0.12f, 1f)
+        for (i in 0 until nSeg) {
+            val ya = ys[i]
+            val yb = ys[i + 1]
+            val a1 = legPt(k, ya)
+            val a2 = legPt(k2, ya)
+            val b1 = legPt(k, yb)
+            val b2 = legPt(k2, yb)
+            val quad = Path().apply {
+                moveTo(a1.x, a1.y); lineTo(a2.x, a2.y); lineTo(b2.x, b2.y); lineTo(b1.x, b1.y); close()
+            }
+            drawPath(quad, color.copy(alpha = 0.03f + 0.09f * vis))
+            drawLine(gold.copy(alpha = 0.80f * vis), a1, b2, strokeWidth = 1.3f * u)
+            drawLine(goldDark.copy(alpha = 0.90f * vis), a2, b1, strokeWidth = 1.3f * u)
+            drawLine(Color(0xFFF4D58D).copy(alpha = 0.90f * vis), a1, a2, strokeWidth = 1.9f * u)
+        }
+        val g1 = legPt(k, ground)
+        val g2 = legPt(k2, ground)
+        drawLine(Color(0xFFF4D58D).copy(alpha = 0.90f * vis), g1, g2, strokeWidth = 2.2f * u)
     }
 
-    // площадки (объёмные плиты)
+    // кольцевые площадки (видны сквозь решётку)
     for (i in intArrayOf(2, 4)) {
         val y = levels[i]
-        val hw = half(y) + 5f * u
-        drawRect(
-            Brush.verticalGradient(listOf(Color(0xFFFFE9A8), Color(0xFF8A6A2A)), startY = y - 3f * u, endY = y + 3f * u),
-            topLeft = Offset(tx - hw, y - 3f * u),
-            size = Size(hw * 2f, 6f * u)
+        val r = half(y) * 1.414f + 4f * u
+        drawOval(
+            Brush.horizontalGradient(listOf(Color(0xFFFFE9A8), Color(0xFF8A6A2A), Color(0xFFFFE9A8)), startX = tx - r, endX = tx + r),
+            topLeft = Offset(tx - r, y - r * 0.22f),
+            size = Size(r * 2f, r * 0.44f),
+            style = Stroke(2f * u)
         )
-        drawLine(Color.White.copy(alpha = 0.6f), Offset(tx - hw, y - 3f * u), Offset(tx + hw, y - 3f * u), strokeWidth = 0.9f * u)
     }
 
-    // индикаторы на вышке (мигают по очереди)
+    // рёбра: от дальнего к ближнему
+    val legOrder = (0..3).sortedBy { legDepth(it, (topY + ground) / 2f) }
+    for (k in legOrder) {
+        val d = legDepth(k, (topY + ground) / 2f)
+        val vis = 0.5f + 0.5f * d
+        val wMul = 0.72f + 0.28f * vis
+        for (i in 0 until nSeg) {
+            val pa = legPt(k, ys[i])
+            val pb = legPt(k, ys[i + 1])
+            drawLine(Color(0xFF6B4B12).copy(alpha = 0.55f + 0.45f * vis), pa, pb, strokeWidth = 4.2f * u * wMul, cap = StrokeCap.Round)
+            drawLine(Color(0xFFFFE9A8).copy(alpha = 0.25f + 0.65f * vis), Offset(pa.x - 0.8f * u, pa.y), Offset(pb.x - 0.8f * u, pb.y), strokeWidth = 1.5f * u * wMul)
+        }
+    }
+
+    // светящиеся «вихревые» нити вокруг вышки во время закрутки
+    if (spinGlow > 0.02f) {
+        for (strand in 0..1) {
+            var prev = Offset.Zero
+            val steps = 36
+            for (j in 0..steps) {
+                val f = j / steps.toFloat()
+                val y = topY + (ground - topY) * f
+                val a = towerBase * 1.4f + strand * pi + f * 7.5f
+                val r = half(y) * 1.414f * 1.35f + 4f * u
+                val p = Offset(tx + r * sin(a), y + r * cos(a) * 0.22f)
+                if (j > 0) {
+                    val front = 0.35f + 0.65f * (0.5f + 0.5f * cos(a))
+                    drawLine(color.copy(alpha = 0.20f * spinGlow * front), prev, p, strokeWidth = 5f * u, cap = StrokeCap.Round)
+                    drawLine(Color.White.copy(alpha = 0.70f * spinGlow * front), prev, p, strokeWidth = 1.4f * u, cap = StrokeCap.Round)
+                }
+                prev = p
+            }
+        }
+    }
+
+    // индикаторы на рёбрах (вращаются вместе с вышкой)
     val ledCols = listOf(Color(0xFFFF5252), Color(0xFF00FF9D), color, glassCyan, Color(0xFFFF5252), Color(0xFF00FF9D))
     for (i in levels.indices) {
         val y = levels[i]
-        val side = if (i % 2 == 0) -1 else 1
-        val lp = Offset(tx + side * (half(y) + 1f * u), y)
-        val b = 0.35f + 0.65f * abs(sin((blink + i * 0.17f) * pi))
+        val k = i % 4
+        val lp = legPt(k, y)
+        val vis = 0.45f + 0.55f * (0.5f + 0.5f * legDepth(k, y))
+        val b = (0.35f + 0.65f * abs(sin((blink + i * 0.17f) * pi))) * vis
         drawCircle(
             Brush.radialGradient(listOf(ledCols[i].copy(alpha = 0.75f * b), Color.Transparent), center = lp, radius = 9f * u),
             radius = 9f * u,
             center = lp
         )
-        drawCircle(ledCols[i].copy(alpha = 0.5f + 0.5f * b), radius = 2.3f * u, center = lp)
+        drawCircle(ledCols[i].copy(alpha = (0.5f + 0.5f * b).coerceAtMost(1f)), radius = 2.3f * u, center = lp)
     }
 
     // основание
@@ -477,7 +501,7 @@ private fun DrawScope.drawSota(
     drawLine(color.copy(alpha = 0.7f), Offset(tx - bw - 8f * u, ground - 1f * u), Offset(tx + bw + 8f * u, ground - 1f * u), strokeWidth = 1.2f * u)
 
     // вращающийся излучатель: три панели идут по кругу вокруг мачты (псевдо-3D), 2 оборота за цикл
-    val spin = ms / SOTA_PERIOD_MS * 4f * pi
+    val spin = towerBase * 1.25f + ms / SOTA_PERIOD_MS * pi
     val armY = topY + h * 0.035f
     val ringR = 19f * u
     val mastTop = Offset(tx, topY - h * 0.07f)
@@ -610,10 +634,10 @@ private fun DrawScope.drawSota(
         else -> 0f
     }
     // дрожание: затухающая вибрация сразу после касания (~1 с)
-    val shk = if (rs < 0f || rs > 1.2f) 0f else exp(-rs * 3.8f) * (1f - smooth01((rs - 0.9f) / 0.3f))
-    val shakeX = sin(rs * 92f) * 2.4f * u * shk
-    val shakeY = cos(rs * 77f) * 1.3f * u * shk
-    val wobble = sin(rs * 64f) * 2.6f * shk
+    val shk = if (rs < 0f || rs > 2.0f) 0f else exp(-rs * 1.6f) * (1f - smooth01((rs - 1.6f) / 0.4f))
+    val shakeX = (sin(rs * 118f) * 6.5f + sin(rs * 53f) * 2.0f) * u * shk
+    val shakeY = cos(rs * 97f) * 4.2f * u * shk
+    val wobble = sin(rs * 74f) * 7.5f * shk
 
     // ореол
     drawCircle(
@@ -633,7 +657,7 @@ private fun DrawScope.drawSota(
     // «вибро-дуги» по бокам телефона на время дрожания
     if (shk > 0.02f) {
         for (side in intArrayOf(-1, 1)) {
-            for (i in 1..2) {
+            for (i in 1..3) {
                 val rr = pw * (0.14f + 0.12f * i)
                 val c = Offset(px + side * pw * 0.60f + shakeX, py + shakeY)
                 drawArc(
