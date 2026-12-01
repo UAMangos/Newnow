@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.invisible.app.AppLifecycle
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.components.NeonBackground
 import com.invisible.app.ui.components.NeonCanvas
@@ -45,8 +47,9 @@ import kotlin.math.sqrt
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 
-private const val SPHERE_POINTS = 280
-private const val BEAT_S = 1.4f
+private const val SPHERE_POINTS = 220
+/** Такт музыки заставки: 100 уд/мин (совпадает с SPLASH_BEAT_SEC в AudioEngine). */
+private const val BEAT_S = 0.6f
 private const val SPLASH_TOTAL_S = 60f
 private const val SKIP_AFTER_S = 7f          // полоса заполняется ровно за 7 секунд
 private const val SOUND_FADE_MS = 900L
@@ -351,10 +354,11 @@ private fun mixWhite(rgb: Int, f: Float): Int {
  * с частотой дисплея (60/90/120 Гц) и не имеет «скачков».
  */
 @Composable
-fun SplashScreen(onFinished: () -> Unit) {
+fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
     var time by remember { mutableFloatStateOf(0f) }
     var done by remember { mutableStateOf(false) }
-    var canSkip by remember { mutableStateOf(false) }
+    // в режиме «экранной заставки» (после минуты бездействия) нажать можно сразу и полосы загрузки нет
+    var canSkip by remember { mutableStateOf(idle) }
     val onFinishedState by rememberUpdatedState(onFinished)
 
     // защита от двойного вызова (тап + конец таймера)
@@ -362,30 +366,28 @@ fun SplashScreen(onFinished: () -> Unit) {
         if (!done) {
             done = true
             AudioEngine.fadeOutSplash(SOUND_FADE_MS)
-            AudioEngine.playHomeMusic() // главный экран: тихая ритмичная музыка (повторный запуск безвреден)
+            if (!idle) AudioEngine.playHomeMusic() // главный экран: тихий джаз (повторный запуск безвреден)
             onFinishedState()
         }
     }
 
+    // Музыка заставки: стартует с экраном и заново запускается, если приложение вернулось из фона
+    val resumes = AppLifecycle.resumeCount
+    LaunchedEffect(resumes) { AudioEngine.playSplashMusic() }
+    DisposableEffect(Unit) { onDispose { AudioEngine.stopSplashMusic() } }
+
+    // единое покадровое время: всё в анимации идёт от него, поэтому ход ровный на любой частоте экрана
     LaunchedEffect(Unit) {
         var start = -1L
-        var lastBeat = -1
         while (!done) {
-            var fireBeat = false
             var timeUp = false
             withFrameNanos { now ->
                 if (start < 0L) start = now
                 val t = (now - start) / 1_000_000_000f
                 time = t
                 if (!canSkip && t >= SKIP_AFTER_S) canSkip = true
-                val idx = floor((t - 0.11f) / BEAT_S).toInt()
-                if (idx > lastBeat) {
-                    lastBeat = idx
-                    fireBeat = true
-                }
-                if (t >= SPLASH_TOTAL_S) timeUp = true
+                if (!idle && t >= SPLASH_TOTAL_S) timeUp = true
             }
-            if (fireBeat && !done) AudioEngine.heartbeat()
             if (timeUp) finish()
         }
     }
@@ -408,7 +410,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                 val dx = tmpPts[i * 3] - tmpPts[j * 3]
                 val dy = tmpPts[i * 3 + 1] - tmpPts[j * 3 + 1]
                 val dz = tmpPts[i * 3 + 2] - tmpPts[j * 3 + 2]
-                if (dx * dx + dy * dy + dz * dz < 0.13f) {
+                if (dx * dx + dy * dy + dz * dz < 0.165f) {
                     ea.add(i)
                     eb.add(j)
                 }
@@ -426,21 +428,23 @@ fun SplashScreen(onFinished: () -> Unit) {
     ) {
         NeonBackground(grid = false) // без сетки и горизонта под шаром
 
-        NeonCanvas(Modifier.fillMaxSize(), 20.dp) { glow ->
+        // withGlow = false: без полноэкранного размытия (оно перерисовывалось каждый кадр и давало фризы);
+        // свечение рисуют готовые маски-спрайты
+        NeonCanvas(Modifier.fillMaxSize(), 20.dp, withGlow = false) { glow ->
             val t = time
             val u = 1.dp.toPx()
 
             // --- фазы, все непрерывные (синусоиды / пилы без разрывов) ---
-            val phase = (t / BEAT_S) % 1f
+            val phase = (t / BEAT_S) % 1f   // 0..1 внутри одной доли музыки
             val spin = (t / 14f % 1f) * TWO_PI
             val colorT = (t / 6f) % 1f
             val breath = 0.5f - 0.5f * cos(t / 4.2f * TWO_PI)          // 0..1, плавно туда-обратно
             val breath2 = 0.5f - 0.5f * cos(t / 6.3f * TWO_PI + 1.3f)  // медленная вторая гармоника
 
-            val b1 = beat(phase, 0.10f, 0.070f)
-            val b2 = beat(phase, 0.27f, 0.070f)
-            val intensity = maxOf(b1, 0.8f * b2)
-            val scale = 1f + 0.035f * breath + 0.075f * b1 + 0.05f * b2
+            val b1 = beat(phase, 0.20f, 0.100f)   // бочка на каждую долю
+            val b2 = beat(phase, 0.70f, 0.080f)   // мягкий бас на слабой восьмой
+            val intensity = maxOf(b1, 0.7f * b2)
+            val scale = 1f + 0.035f * breath + 0.075f * b1 + 0.04f * b2
 
             val c = Offset(size.width / 2f, size.height * 0.40f)
             val radius = size.minDimension * 0.30f * scale
@@ -503,8 +507,8 @@ fun SplashScreen(onFinished: () -> Unit) {
             }
 
             // --- ударные волны от двух ударов ---
-            val w1 = waveProgress(phase, 0.10f, 0.60f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
-            val w2 = waveProgress(phase, 0.27f, 0.50f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
+            val w1 = waveProgress(phase, 0.20f, 0.70f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
+            val w2 = waveProgress(phase, 0.70f, 0.28f).let { if (it < 0f) it else FastOutSlowInEasing.transform(it) }
             if (w1 >= 0f) {
                 drawCircle(
                     core.copy(alpha = (1f - w1) * (1f - w1) * (if (glow) 0.9f else 0.7f)),
@@ -600,7 +604,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             val bTop = by + barH / 2f - bh / 2f
             val corner = CornerRadius(bh / 2f, bh / 2f)
 
-            if (!glow) {
+            if (!glow && !idle) {
                 // трек
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.08f),
@@ -611,7 +615,7 @@ fun SplashScreen(onFinished: () -> Unit) {
             }
 
             val fw = barW * progress
-            if (fw > 1f) {
+            if (!idle && fw > 1f) {
                 val brush = Brush.horizontalGradient(
                     colors = listOf(core, shell),
                     startX = bx,

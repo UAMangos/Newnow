@@ -52,10 +52,11 @@ import kotlin.math.sin
 fun NeonCanvas(
     modifier: Modifier = Modifier,
     blur: Dp = 14.dp,
+    withGlow: Boolean = true,
     draw: DrawScope.(Boolean) -> Unit
 ) {
     Box(modifier) {
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (withGlow && Build.VERSION.SDK_INT >= 31) {
             Canvas(Modifier.matchParentSize().blur(blur, BlurredEdgeTreatment.Unbounded)) {
                 draw(this, true)
             }

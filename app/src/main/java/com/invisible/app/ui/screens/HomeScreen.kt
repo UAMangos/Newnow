@@ -10,6 +10,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,6 +34,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +62,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +70,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.invisible.app.AppLifecycle
+import com.invisible.app.IdleClock
+import com.invisible.app.data.datastore.SettingsRepository
+import com.invisible.app.ui.components.NeonButton
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.components.NeonBackground
 import com.invisible.app.ui.components.NeonCanvas
@@ -78,17 +91,33 @@ import kotlin.math.sin
 
 @Composable
 fun HomeScreen(onNavigate: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
+    var showSettings by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
-    // Спокойная ритмичная музыка главного экрана: стартует при открытии, плавно гаснет при уходе с экрана
+    // Дизайн кнопок хранится в настройках: "3d" (по умолчанию) или "neon"
+    val styleFlow = remember(context) { SettingsRepository.buttonStyle(context) }
+    val style by styleFlow.collectAsState(initial = "3d")
+    val use3d = style != "neon"
+
+    // Тихий джаз главного экрана: стартует при открытии (и при возврате в приложение), гаснет при уходе с экрана.
+    // IdleClock.onHome разрешает заставку по бездействию только здесь, на главном экране.
+    val resumes = AppLifecycle.resumeCount
+    LaunchedEffect(resumes) { AudioEngine.playHomeMusic() }
     DisposableEffect(Unit) {
-        AudioEngine.playHomeMusic()
-        onDispose { AudioEngine.stopHomeMusic() }
+        IdleClock.onHome = true
+        onDispose {
+            IdleClock.onHome = false
+            AudioEngine.stopHomeMusic()
+        }
     }
 
+    // фаза цвета читается только там, где нужна (в отрисовке плиток и в маленьких элементах),
+    // поэтому весь экран не пересобирается на каждом кадре
     val t = rememberInfiniteTransition(label = "cycle")
-    val phase by t.animateFloat(
+    val phaseState = t.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(10000, easing = LinearEasing), RepeatMode.Restart),
@@ -106,25 +135,37 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val shape = RoundedCornerShape(12.dp)
-                val chip = neonColor(phase + 0.3f)
-                Box(
-                    modifier = Modifier
-                        .clip(shape)
-                        .background(chip.copy(alpha = 0.15f))
-                        .border(1.4.dp, chip, shape)
-                        .clickable {
-                            soundOn = !soundOn
-                            AudioEngine.enabled = soundOn
-                            if (soundOn) {
-                                AudioEngine.click()
-                                AudioEngine.playHomeMusic() // «Звук: ВКЛ» возвращает музыку
-                            }
+                NeonChip(
+                    phaseState = phaseState,
+                    shift = 0.6f,
+                    onClick = {
+                        AudioEngine.click()
+                        showSettings = true
+                    }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        GearIcon(Color.White, Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Настройки",
+                            style = BodyStyle.copy(color = Color.White, fontSize = 13.sp)
+                        )
+                    }
+                }
+                NeonChip(
+                    phaseState = phaseState,
+                    shift = 0.3f,
+                    onClick = {
+                        soundOn = !soundOn
+                        AudioEngine.enabled = soundOn
+                        if (soundOn) {
+                            AudioEngine.click()
+                            AudioEngine.playHomeMusic() // «Звук: ВКЛ» возвращает музыку
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                    }
                 ) {
                     Text(
                         text = if (soundOn) "Звук: ВКЛ" else "Звук: ВЫКЛ",
@@ -149,16 +190,16 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        NeonTile("Мой телефон", "память · батарея", 0, phase, 0.00f, side) { onNavigate("device") }
-                        NeonTile("Wi-Fi", "сети · радар", 1, phase, 0.20f, side) { onNavigate("wifi") }
+                        HomeTile(use3d, "Мой телефон", "память · батарея", 0, phaseState, 0.00f, side) { onNavigate("device") }
+                        HomeTile(use3d, "Wi-Fi", "сети · радар", 1, phaseState, 0.20f, side) { onNavigate("wifi") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        NeonTile("Bluetooth", "устройства рядом", 2, phase, 0.40f, side) { onNavigate("bluetooth") }
-                        NeonTile("GPS", "координаты · сонар", 3, phase, 0.60f, side) { onNavigate("gps") }
+                        HomeTile(use3d, "Bluetooth", "устройства рядом", 2, phaseState, 0.40f, side) { onNavigate("bluetooth") }
+                        HomeTile(use3d, "GPS", "координаты · сонар", 3, phaseState, 0.60f, side) { onNavigate("gps") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        NeonTile("SOTA", "сигнал · дистанция", 4, phase, 0.80f, side) { onNavigate("cellular") }
-                        NeonTile("Погода", "небо · что надеть", 5, phase, 0.90f, side) { onNavigate("weather") }
+                        HomeTile(use3d, "SOTA", "сигнал · дистанция", 4, phaseState, 0.80f, side) { onNavigate("cellular") }
+                        HomeTile(use3d, "Погода", "небо · что надеть", 5, phaseState, 0.90f, side) { onNavigate("weather") }
                     }
                 }
             }
@@ -170,18 +211,149 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                     .padding(top = 4.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
-                CopyrightFooter(phase) {
+                CopyrightFooter(phaseState) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     AudioEngine.hoHo()
                     onNavigate("mail")
                 }
             }
         }
+
+        if (showSettings) {
+            SettingsDialog(
+                use3d = use3d,
+                onSelect = { chosen ->
+                    AudioEngine.click()
+                    scope.launch { SettingsRepository.setButtonStyle(context, chosen) }
+                },
+                onDismiss = { showSettings = false }
+            )
+        }
+    }
+}
+
+/** Небольшая неоновая «таблетка» сверху экрана; цвет переливается вместе с общей фазой. */
+@Composable
+private fun NeonChip(
+    phaseState: State<Float>,
+    shift: Float,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val chip = neonColor(phaseState.value + shift)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(chip.copy(alpha = 0.15f))
+            .border(1.4.dp, chip, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        content()
+    }
+}
+
+/** Шестерёнка «Настройки», нарисованная линиями: кольцо и восемь зубцов. */
+@Composable
+private fun GearIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val c = center
+        val r = size.minDimension / 2f
+        drawCircle(color, r * 0.56f, c, style = Stroke(r * 0.24f))
+        for (i in 0 until 8) {
+            val a = (i * PI / 4.0).toFloat()
+            val dx = cos(a)
+            val dy = sin(a)
+            drawLine(
+                color,
+                Offset(c.x + dx * r * 0.66f, c.y + dy * r * 0.66f),
+                Offset(c.x + dx * r * 0.98f, c.y + dy * r * 0.98f),
+                strokeWidth = r * 0.30f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** Окно настроек: выбор дизайна кнопок главного экрана. */
+@Composable
+private fun SettingsDialog(use3d: Boolean, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(22.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Color(0xFF0E1424))
+                .border(1.6.dp, NeonCyan.copy(alpha = 0.8f), shape)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Настройки",
+                style = TextStyle(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            )
+            Text(
+                text = "Дизайн кнопок на главном экране",
+                style = BodyStyle.copy(color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+            )
+            StyleOption(
+                title = "3D кнопки",
+                caption = "Объёмные, как настоящие клавиши: утапливаются при нажатии",
+                selected = use3d,
+                color = NeonGreen,
+                onClick = { onSelect("3d") }
+            )
+            StyleOption(
+                title = "Неоновые плитки",
+                caption = "Светящиеся стеклянные плитки (прежний вид)",
+                selected = !use3d,
+                color = NeonCyan,
+                onClick = { onSelect("neon") }
+            )
+            Spacer(Modifier.height(2.dp))
+            NeonButton("Готово", NeonCyan, onClick = onDismiss)
+        }
     }
 }
 
 @Composable
-private fun CopyrightFooter(phase: Float, onClick: () -> Unit) {
+private fun StyleOption(
+    title: String,
+    caption: String,
+    selected: Boolean,
+    color: Color,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) color.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f))
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (selected) color else Color.White.copy(alpha = 0.25f),
+                shape
+            )
+            .clickable(onClick = onClick)
+            .padding(14.dp)
+    ) {
+        Text(
+            text = if (selected) "$title  ✓" else title,
+            style = TextStyle(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        )
+        Text(
+            text = caption,
+            style = BodyStyle.copy(color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+        )
+    }
+}
+
+@Composable
+private fun CopyrightFooter(phaseState: State<Float>, onClick: () -> Unit) {
+    val phase = phaseState.value
     // цвета радуги сдвигаются со временем, получается переливание
     val colors = List(7) { i -> Color.hsv(((phase * 720f) + i * 55f) % 360f, 0.75f, 1f) }
     Text(
@@ -618,6 +790,210 @@ private fun DrawScope.drawTileIcon(kind: Int, color: Color, c: Offset, s: Float,
                     style = Stroke(sw * 0.8f, cap = cap)
                 )
             }
+        }
+    }
+}
+
+/** Выбирает вид плитки по настройке «Дизайн кнопок». */
+@Composable
+private fun HomeTile(
+    use3d: Boolean,
+    title: String,
+    subtitle: String,
+    kind: Int,
+    phaseState: State<Float>,
+    offset: Float,
+    side: Dp,
+    onClick: () -> Unit
+) {
+    if (use3d) {
+        Tile3D(title, subtitle, kind, phaseState, offset, side, onClick)
+    } else {
+        NeonTile(title, subtitle, kind, phaseState.value, offset, side, onClick)
+    }
+}
+
+/**
+ * Объёмная кнопка-клавиша: тёмное основание-«стенка», выпуклая глянцевая грань с градиентом,
+ * блик, фаска по краю и тиснёная иконка. При нажатии грань утапливается к основанию, тень сжимается.
+ * Рисуется одним обычным Canvas (без размытых слоёв), а цвет читается только на этапе отрисовки,
+ * поэтому переливание цвета не вызывает перекомпоновку.
+ */
+@Composable
+private fun Tile3D(
+    title: String,
+    subtitle: String,
+    kind: Int,
+    phaseState: State<Float>,
+    offset: Float,
+    side: Dp,
+    onClick: () -> Unit
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val touching by interaction.collectIsPressedAsState()
+    val down = pressed || touching
+
+    // 0 = клавиша поднята, 1 = утоплена
+    val press by animateFloatAsState(
+        targetValue = if (down) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+        label = "tile3dPress"
+    )
+    val depthDp = 14.dp
+
+    Box(
+        modifier = Modifier
+            .size(side)
+            .clickable(
+                interactionSource = interaction,
+                indication = null
+            ) {
+                if (!pressed) {
+                    pressed = true
+                    AudioEngine.tile(kind)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    scope.launch {
+                        delay(380)
+                        onClick()
+                    }
+                }
+            }
+    ) {
+        Canvas(Modifier.size(side)) {
+            val ph = phaseState.value
+            val base = neonColor(ph + offset)
+            val accent = neonColor(ph + offset + 0.25f)
+            val pr = press
+
+            val inset = 8.dp.toPx()
+            val depth = depthDp.toPx()
+            val cr = CornerRadius(30.dp.toPx())
+            val w = size.width - inset * 2f
+            val faceH = size.height - inset * 2f - depth
+            val sink = depth * 0.85f * pr
+            val tl = Offset(inset, inset + sink)
+            val sz = Size(w, faceH)
+            val baseTop = inset + depth
+            val faceBottom = tl.y + faceH
+
+            // 1) мягкая тень на «столе» под клавишей (сжимается, когда клавиша утоплена)
+            for (k in 0 until 5) {
+                val grow = (3f + 3f * k).dp.toPx()
+                drawRoundRect(
+                    Color.Black.copy(alpha = (0.17f - 0.028f * k) * (1f - 0.45f * pr)),
+                    Offset(inset - grow, baseTop + 4.dp.toPx() - grow * 0.2f),
+                    Size(w + grow * 2f, faceH + grow * 0.8f),
+                    CornerRadius(cr.x + grow)
+                )
+            }
+            // 2) основание: тёмная боковая стенка клавиши
+            drawRoundRect(
+                Brush.verticalGradient(
+                    listOf(lerp(base, Color.Black, 0.35f), lerp(base, Color.Black, 0.82f)),
+                    startY = baseTop,
+                    endY = baseTop + faceH
+                ),
+                Offset(inset, baseTop), sz, cr
+            )
+            drawRoundRect(
+                Color.White.copy(alpha = 0.16f),
+                Offset(inset, baseTop), sz, cr, style = Stroke(1.2.dp.toPx())
+            )
+            // 3) лицевая грань: светлее сверху, темнее снизу (выпуклость)
+            drawRoundRect(
+                Brush.verticalGradient(
+                    0f to lerp(base, Color.White, 0.30f),
+                    0.50f to lerp(base, Color.Black, 0.10f),
+                    1f to lerp(base, Color.Black, 0.45f),
+                    startY = tl.y,
+                    endY = faceBottom
+                ),
+                tl, sz, cr
+            )
+            // 4) цветовой сдвиг по диагонали: к акцентному цвету
+            drawRoundRect(
+                Brush.linearGradient(
+                    listOf(accent.copy(alpha = 0f), accent.copy(alpha = 0.34f)),
+                    start = tl,
+                    end = Offset(tl.x + sz.width, faceBottom)
+                ),
+                tl, sz, cr
+            )
+            // 5) тёмная «губа» у нижней кромки
+            drawRoundRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.68f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.38f),
+                    startY = tl.y,
+                    endY = faceBottom
+                ),
+                tl, sz, cr
+            )
+            // 6) глянцевый блик в верхней части грани
+            val gTop = tl.y + 6.dp.toPx()
+            val gH = faceH * 0.44f
+            drawRoundRect(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.55f - 0.30f * pr),
+                    1f to Color.White.copy(alpha = 0.04f),
+                    startY = gTop,
+                    endY = gTop + gH
+                ),
+                Offset(tl.x + 7.dp.toPx(), gTop),
+                Size(sz.width - 14.dp.toPx(), gH),
+                CornerRadius(cr.x - 6.dp.toPx())
+            )
+            // 7) фаска: светлая сверху-слева, цветная в середине, тёмная снизу-справа
+            drawRoundRect(
+                Brush.linearGradient(
+                    listOf(lerp(base, Color.White, 0.85f), base, lerp(accent, Color.Black, 0.55f)),
+                    start = tl,
+                    end = Offset(tl.x + sz.width, faceBottom)
+                ),
+                tl, sz, cr, style = Stroke(2.6.dp.toPx())
+            )
+            // 8) иконка с тиснением: тень, тёмный контур и светлая линия
+            val ctr = Offset(size.width / 2f, tl.y + faceH * 0.42f)
+            val iconS = size.minDimension * 0.30f
+            drawTileIcon(kind, Color.Black.copy(alpha = 0.35f), Offset(ctr.x, ctr.y + 3.dp.toPx()), iconS, 5.dp.toPx())
+            drawTileIcon(kind, lerp(base, Color.Black, 0.55f), ctr, iconS, 6.dp.toPx())
+            drawTileIcon(kind, Color.White.copy(alpha = 0.96f), ctr, iconS, 3.4.dp.toPx())
+            // 9) утопленная клавиша темнеет
+            if (pr > 0.01f) {
+                drawRoundRect(Color.Black.copy(alpha = 0.20f * pr), tl, sz, cr)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { translationY = depthDp.toPx() * 0.85f * press }
+                .padding(bottom = 34.dp, start = 14.dp, end = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = title,
+                textAlign = TextAlign.Center,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 3f), 6f)
+                )
+            )
+            Text(
+                text = subtitle,
+                textAlign = TextAlign.Center,
+                style = BodyStyle.copy(
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 10.5.sp,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 4f)
+                )
+            )
         }
     }
 }
