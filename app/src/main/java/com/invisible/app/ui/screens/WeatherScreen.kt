@@ -205,51 +205,6 @@ private fun hasInternet(context: Context): Boolean = try {
     true // не смогли проверить (например, нет разрешения): не блокируем попытку
 }
 
-/** Координаты: свежая последняя точка, а если её нет или она старая — одно новое определение. */
-@SuppressLint("MissingPermission")
-private suspend fun findCoordinates(context: Context): Location? {
-    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-    val providers = try {
-        lm.getProviders(true)
-    } catch (_: Exception) {
-        emptyList<String>()
-    }
-    var best: Location? = null
-    for (p in providers) {
-        val l = try {
-            lm.getLastKnownLocation(p)
-        } catch (_: Exception) {
-            null // например, GPS при одном лишь приблизительном разрешении
-        }
-        val cur = best
-        if (l != null && (cur == null || l.time > cur.time)) best = l
-    }
-    val known = best
-    if (known != null && System.currentTimeMillis() - known.time < 30 * 60 * 1000L) return known
-
-    if (Build.VERSION.SDK_INT >= 30 && providers.isNotEmpty()) {
-        val provider = if (LocationManager.NETWORK_PROVIDER in providers) LocationManager.NETWORK_PROVIDER
-        else providers.first()
-        val fresh: Location? = try {
-            withTimeoutOrNull(8000L) {
-                suspendCancellableCoroutine<Location?> { cont ->
-                    val cs = CancellationSignal()
-                    cont.invokeOnCancellation { cs.cancel() }
-                    lm.getCurrentLocation(provider, cs, context.mainExecutor) { loc ->
-                        if (cont.isActive) cont.resume(loc)
-                    }
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        if (fresh != null) return fresh
-    }
-    return known
-}
-
 private fun addressToPlace(a: Address): PlaceUi {
     val city = a.locality ?: a.subAdminArea ?: a.adminArea ?: ""
     val district = a.subLocality ?: a.subAdminArea?.takeIf { it != city } ?: ""
@@ -407,11 +362,6 @@ private suspend fun resolvePlace(context: Context, lat: Double, lon: Double): Pl
     return fixed.takeIf { it.isUsable() }
 }
 
-private suspend fun locatePlace(context: Context): PlaceUi? {
-    val loc = findCoordinates(context) ?: return null
-    return resolvePlace(context, loc.latitude, loc.longitude)
-}
-
 // =====================================================================================
 //  Экран
 // =====================================================================================
@@ -448,12 +398,13 @@ private fun WeatherContent() {
                     joke
                 )
                 val fallback = r.place?.let { PlaceUi(it.countryCode, it.country, it.city, it.district) }
-                if (place == null) place = fallback
+                place = fallback ?: place
                 state = WState.Ready(r)
 
                 // уточняем место отдельно, чтобы погода появлялась без задержки
                 val resolved = try {
-                    locatePlace(context)
+                    // то же место, для которого получена погода (GPS-навигация в приоритете)
+                    resolvePlace(context, r.lat, r.lon)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

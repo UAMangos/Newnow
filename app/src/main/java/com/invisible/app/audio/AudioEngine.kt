@@ -140,7 +140,7 @@ object AudioEngine {
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
     private fun pcmJoke() = cached("joke", 0.45 * WIDGET_GAIN) { genJokeButton() }
     private fun pcmHomeMusic() = cachedStereo("homeambient", HOME_MUSIC_LEVEL) { genHomeAmbient() }
-    private fun pcmSplashMusic() = cachedStereo("splashgroove4", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
+    private fun pcmSplashMusic() = cachedStereo("splashsax5", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
 
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
@@ -323,7 +323,7 @@ object AudioEngine {
     private const val SPLASH_MUSIC_LEVEL = 0.55
     /** Темп заставки: 100 уд/мин. Шар на заставке пульсирует ровно в этот такт (SplashScreen.BEAT_S). */
     private const val SPLASH_BEAT_SEC = 0.6
-    private const val SPLASH_LOOP_SEC = SPLASH_BEAT_SEC * 16.0          // 4 такта по 4 доли = 9.6 с
+    private const val SPLASH_LOOP_SEC = SPLASH_BEAT_SEC * 32.0          // 8 тактов по 4 доли = 19.2 с
     private const val SPLASH_TAIL_SEC = 2.4
 
     private val homeLock = Any()
@@ -406,8 +406,8 @@ object AudioEngine {
     private var splashGen = 0
 
     /**
-     * Музыка заставки: ритмичные чистые басы (бочка + мягкая басовая линия) и нежный пэд, 100 уд/мин.
-     * Петля 9.6 с, без реверберации и шума: нет металлического «скрежета». Повторный вызов, пока
+     * Музыка заставки: ритмичный groove, тёплое электропиано, объёмный пэд и саксофон с мелодией, 100 уд/мин.
+     * Петля 19.2 с (8 тактов). Повторный вызов, пока
      * музыка играет, ничего не делает. Громкость нарастает за ~1 с.
      */
     fun playSplashMusic() {
@@ -1734,15 +1734,73 @@ object AudioEngine {
         }
     }
 
+    /** Нота MIDI -> частота, Гц. */
+    private fun midiHz(m: Int): Double = 440.0 * Math.pow(2.0, (m - 69) / 12.0)
+
     /**
-     * Музыка заставки (стерео, объёмная): 100 уд/мин, 4 такта (Am · F · C · G). Бочка на каждую долю,
-     * малая на 2 и 4, тихий хэт на восьмых, томы-«проход» в конце 4-го такта, мягкий бас на слабых
-     * восьмых. Пэд расстроен влево/вправо, арпеджио ходит по панораме, всё «воздушное» прогоняется через
-     * две разные реверберации (L/R), поэтому звук шире и глубже. Низы срезаны, верх приглушён.
+     * Саксофон (моно): гармонический «язычковый» тембр (8 обертонов, яркость растёт с нажимом),
+     * лёгкий подъём высоты в начале ноты («подъезд»), вибрато, которое включается не сразу (как у живого
+     * музыканта), дыхательный шум с коротким «чифом» на атаке, плавная атака и мягкий release.
+     * [scoop] — глубина подъезда в полутонах, [vib] — глубина вибрато в полутонах.
+     */
+    private fun addSax(
+        out: DoubleArray, startSec: Double, freq: Double, durSec: Double, vol: Double,
+        scoop: Double, vib: Double, rnd: Random
+    ) {
+        val start = (startSec * SR).toInt()
+        val rel = 0.14
+        val n = ((durSec + rel) * SR).toInt()
+        val amps = doubleArrayOf(1.00, 0.66, 0.52, 0.30, 0.22, 0.13, 0.09, 0.05)
+        val aHi = 1.0 - exp(-TWO_PI * 3600.0 / SR)
+        val aLo = 1.0 - exp(-TWO_PI * 1100.0 / SR)
+        var lpHi = 0.0
+        var lpLo = 0.0
+        var phase = 0.0
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            // огибающая: мягкая атака 40 мс, лёгкий «нажим» в начале, медленный спад, release
+            var env = sin(0.5 * PI * min(1.0, t / 0.040)).let { it * it }
+            env *= 0.86 + 0.14 * exp(-t * 2.5)
+            env *= 1.0 - 0.10 * min(1.0, t / max(durSec, 0.2))
+            if (t > durSec) env *= 0.5 * (1.0 + cos(PI * min(1.0, (t - durSec) / rel)))
+            // высота: подъезд снизу + вибрато с задержкой
+            val onset = max(0.0, min(1.0, (t - 0.28) / 0.45))
+            val vibr = vib * onset * sin(TWO_PI * 5.3 * t)
+            val semis = -scoop * exp(-t / 0.055) + vibr + 0.05 * sin(TWO_PI * 0.7 * t)
+            val f = freq * Math.pow(2.0, semis / 12.0)
+            phase += TWO_PI * f / SR
+            // яркость тембра: громче/ближе к началу — ярче
+            val bright = 0.80 + 0.20 * exp(-t * 1.8)
+            var g = 1.0
+            var w = 0.0
+            for (h in amps.indices) {
+                w += amps[h] * g * sin((h + 1) * phase)
+                g *= bright
+            }
+            // дыхание: полосовой шум + «чиф» на атаке
+            val x = rnd.nextDouble() * 2.0 - 1.0
+            lpHi += aHi * (x - lpHi)
+            lpLo += aLo * (x - lpLo)
+            val breath = (lpHi - lpLo) * (0.10 + 0.55 * exp(-t / 0.045))
+            val air = 1.0 + 0.04 * sin(TWO_PI * 6.1 * t)
+            out[idx] += vol * env * air * (w + breath)
+        }
+    }
+
+    /**
+     * Музыка заставки (стерео, объёмная): 100 уд/мин, 8 тактов (Am9 · Fmaj7 · Cmaj7 · G6 · Am9 · Fmaj7 ·
+     * Dm9 · E7). Бочка на каждую долю, мягкая малая на 2 и 4, щёточный хэт, тёплое электропиано
+     * (аккорды «на свинг»), контрабас по слабым долям, мягкая маримба, широкий пэд и ГЛАВНЫЙ ГОЛОС —
+     * саксофон: фраза в первых четырёх тактах и более высокая, певучая фраза во вторых. Саксофон
+     * получает эхо (пунктирная восьмая, пинг-понг) и общую реверберацию. Тайминги и громкость живых
+     * инструментов слегка «очеловечены». Низы срезаны, верх приглушён, в конце мягкая «ламповая» склейка.
      */
     private fun genSplashGroove(): Pair<DoubleArray, DoubleArray> {
         val beat = SPLASH_BEAT_SEC
         val bar = beat * 4.0
+        val bars = 8
         val loopN = (SPLASH_LOOP_SEC * SR).toInt()
         val tailN = (SPLASH_TAIL_SEC * SR).toInt()
         val total = loopN + tailN
@@ -1750,86 +1808,175 @@ object AudioEngine {
         val dR = DoubleArray(total)
         val wL = DoubleArray(total)
         val wR = DoubleArray(total)
+        val sax = DoubleArray(total)
         val rnd = Random(21)
+        val human = Random(77)
+        fun jit(ms: Double): Double = (human.nextDouble() * 2.0 - 1.0) * ms / 1000.0
+        fun vel(spread: Double): Double = 1.0 + (human.nextDouble() * 2.0 - 1.0) * spread
 
-        val roots = doubleArrayOf(110.00, 87.31, 130.81, 98.00)       // A2 F2 C3 G2
-        val pads = arrayOf(
-            doubleArrayOf(220.00, 261.63, 329.63),
-            doubleArrayOf(174.61, 220.00, 261.63),
-            doubleArrayOf(261.63, 329.63, 392.00),
-            doubleArrayOf(246.94, 293.66, 392.00)
+        // корни аккордов (бас), А-минор: Am F C G Am F Dm E
+        val roots = doubleArrayOf(110.00, 87.31, 130.81, 98.00, 110.00, 87.31, 146.83, 164.81)
+        // голоса электропиано (без корня, «джазовые» расстановки)
+        val epChords = arrayOf(
+            intArrayOf(57, 64, 67, 71),   // Am9
+            intArrayOf(53, 57, 64, 67),   // Fmaj9
+            intArrayOf(52, 55, 59, 62),   // Cmaj9 (Em7)
+            intArrayOf(50, 55, 59, 64),   // G6/9
+            intArrayOf(57, 64, 67, 71),   // Am9
+            intArrayOf(53, 57, 64, 67),   // Fmaj9
+            intArrayOf(53, 57, 60, 64),   // Dm9
+            intArrayOf(50, 56, 59, 64)    // E7
         )
+        // арпеджио-маримба по нотам аккорда
         val arps = arrayOf(
             doubleArrayOf(440.00, 523.25, 659.25),
             doubleArrayOf(349.23, 440.00, 523.25),
             doubleArrayOf(523.25, 659.25, 783.99),
-            doubleArrayOf(392.00, 493.88, 587.33)
+            doubleArrayOf(392.00, 493.88, 587.33),
+            doubleArrayOf(440.00, 523.25, 659.25),
+            doubleArrayOf(349.23, 440.00, 523.25),
+            doubleArrayOf(349.23, 440.00, 587.33),
+            doubleArrayOf(415.30, 493.88, 587.33)
         )
         val arpIdx = intArrayOf(0, 1, 2, 1, 0, 1, 2, 1)
         val kickVol = doubleArrayOf(1.00, 0.80, 0.90, 0.80)
 
-        for (b in 0 until 4) {
+        for (b in 0 until bars) {
             val t0 = b * bar
             for (k in 0 until 4) {
                 val tk = t0 + k * beat
-                // бочка и бас — по центру
+                // бочка — строго по сетке (шар на экране бьётся в ту же долю), бас — по центру
                 placed(dL, dR, tk, 0.40, 0.5) { addKick(it, 0.0, kickVol[k]) }
                 val f = if (k == 2) roots[b] * 1.5 else roots[b]
-                placed(dL, dR, t0 + (k + 0.5) * beat, beat * 0.5, 0.5) { addBass(it, 0.0, f, beat * 0.46, 0.50, 6.0) }
-                // малая на 2 и 4: сухая + отправка в реверберацию
+                placed(dL, dR, t0 + (k + 0.5) * beat + jit(5.0), beat * 0.5, 0.5) {
+                    addBass(it, 0.0, f, beat * 0.46, 0.50 * vel(0.06), 6.0)
+                }
+                // малая на 2 и 4: мягче прежней + отправка в реверберацию
                 if (k == 1 || k == 3) {
-                    placed(dL, dR, tk, 0.25, 0.46) { addSnare(it, 0.0, 0.34, rnd) }
+                    placed(dL, dR, tk + jit(4.0), 0.25, 0.46) { addSnare(it, 0.0, 0.28 * vel(0.08), rnd) }
                     placed(wL, wR, tk, 0.25, 0.54) { addSnare(it, 0.0, 0.22, rnd) }
                 }
-                // хэт на восьмых, лёгкий «пинг-понг» по панораме, плюс тихие шестнадцатые между ними
-                val hv = if (k % 2 == 0) 0.16 else 0.11
-                placed(dL, dR, tk + 0.5 * beat, 0.08, if (k % 2 == 0) 0.35 else 0.65) { addHat(it, 0.0, hv, rnd) }
-                placed(dL, dR, tk + 0.25 * beat, 0.08, 0.45) { addHat(it, 0.0, 0.055, rnd) }
-                placed(dL, dR, tk + 0.75 * beat, 0.08, 0.55) { addHat(it, 0.0, 0.065, rnd) }
-                // проходная дробь на 16-х перед повтором петли
-                if (b == 3 && k == 3) {
-                    placed(dL, dR, tk + 0.75 * beat, 0.08, 0.60) { addHat(it, 0.0, 0.10, rnd) }
+                // щёточный хэт: тише и мягче, с живыми отклонениями
+                val hv = (if (k % 2 == 0) 0.12 else 0.085) * vel(0.18)
+                placed(dL, dR, tk + 0.5 * beat + jit(6.0), 0.08, if (k % 2 == 0) 0.35 else 0.65) { addHat(it, 0.0, hv, rnd) }
+                placed(dL, dR, tk + 0.25 * beat + jit(6.0), 0.08, 0.45) { addHat(it, 0.0, 0.04 * vel(0.25), rnd) }
+                placed(dL, dR, tk + 0.75 * beat + jit(6.0), 0.08, 0.55) { addHat(it, 0.0, 0.048 * vel(0.25), rnd) }
+                if (b == bars - 1 && k == 3) {
+                    placed(dL, dR, tk + 0.75 * beat, 0.08, 0.60) { addHat(it, 0.0, 0.09, rnd) }
                 }
             }
-            // том-проход: последний такт петли
-            if (b == 3) {
+            // том-проход: только в последнем такте петли
+            if (b == bars - 1) {
                 val tomFreq = doubleArrayOf(165.0, 140.0, 118.0, 98.0)
                 val tomPan = doubleArrayOf(0.30, 0.42, 0.58, 0.70)
                 val tomT = doubleArrayOf(2.5, 2.75, 3.25, 3.5)
                 for (j in 0..3) {
-                    placed(dL, dR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.50) }
+                    placed(dL, dR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.46) }
                     placed(wL, wR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.22) }
                 }
             }
-            // синкопированная «подкрутка» бочки: ритм становится бодрее
+            // синкопа бочки
             val ghost = if (b % 2 == 0) 1.75 else 2.75
-            if (b != 3) placed(dL, dR, t0 + ghost * beat, 0.40, 0.5) { addKick(it, 0.0, 0.45) }
-            // новый инструмент — маримба: короткий синкопированный рифф по нотам аккорда
-            val mPos = doubleArrayOf(0.0, 0.75, 1.5, 2.0, 2.75, 3.25, 3.5)
-            val mIdx = intArrayOf(0, 2, 1, 2, 0, 1, 2)
-            for (j in mPos.indices) {
-                val fm = arps[b][mIdx[j]]
-                val pan = if (j % 2 == 0) 0.32 else 0.68
-                placedPluck(dL, dR, t0 + mPos[j] * beat, pan, fm, 0.36, 0.105, 7.5, 0.35)
-                placedPluck(wL, wR, t0 + mPos[j] * beat, pan, fm, 0.36, 0.060, 7.5, 0.35)
+            if (b != bars - 1) placed(dL, dR, t0 + ghost * beat, 0.40, 0.5) { addKick(it, 0.0, 0.40) }
+
+            // электропиано: мягкие аккорды «на свинг» на «и» второй доли и на четвёртой доле
+            val ch = epChords[b]
+            val compT = doubleArrayOf(1.5, 3.5)
+            val compV = doubleArrayOf(0.050, 0.038)
+            for (c in compT.indices) {
+                for ((vi, m) in ch.withIndex()) {
+                    val ts = t0 + compT[c] * beat + 0.012 * vi + jit(7.0)
+                    val pan = 0.30 + 0.13 * vi
+                    placed(dL, dR, ts, beat * 1.6, pan) { addEp(it, 0.0, midiHz(m), beat * 1.5, compV[c] * vel(0.12)) }
+                    placed(wL, wR, ts, beat * 1.6, pan) { addEp(it, 0.0, midiHz(m), beat * 1.5, compV[c] * 0.7) }
+                }
             }
-            // пэд: расстроен влево/вправо, плюс «воздушная» октава
-            for (f in pads[b]) {
-                addSwell(wL, t0, bar + 0.5, f * 0.997, 0.040)
-                addSwell(wR, t0, bar + 0.5, f * 1.003, 0.040)
-                addSwell(wL, t0, bar + 0.5, f * 2.0 * 1.001, 0.012)
-                addSwell(wR, t0, bar + 0.5, f * 2.0 * 0.999, 0.012)
+            // маримба: короткий рифф только в «нечётных» тактах и очень тихо — основную мелодию ведёт саксофон
+            if (b % 2 == 0) {
+                val mPos = doubleArrayOf(0.0, 0.75, 1.5, 2.0, 2.75, 3.25, 3.5)
+                val mIdx = intArrayOf(0, 2, 1, 2, 0, 1, 2)
+                for (j in mPos.indices) {
+                    val fm = arps[b][mIdx[j]]
+                    val pan = if (j % 2 == 0) 0.32 else 0.68
+                    val ts = t0 + mPos[j] * beat + jit(5.0)
+                    placedPluck(dL, dR, ts, pan, fm, 0.36, 0.062 * vel(0.15), 7.5, 0.20)
+                    placedPluck(wL, wR, ts, pan, fm, 0.36, 0.045, 7.5, 0.20)
+                }
             }
-            // арпеджио ходит слева направо
+            // пэд: широкий, расстроен влево/вправо, плюс «воздушная» октава; перекрывается с соседними тактами
+            for (m in ch) {
+                val f = midiHz(m + 12)
+                addSwell(wL, t0 - 0.2, bar + 0.8, f * 0.997, 0.032)
+                addSwell(wR, t0 - 0.2, bar + 0.8, f * 1.003, 0.032)
+                addSwell(wL, t0 - 0.2, bar + 0.8, f * 2.0 * 1.001, 0.009)
+                addSwell(wR, t0 - 0.2, bar + 0.8, f * 2.0 * 0.999, 0.009)
+            }
+            // арпеджио бегает по панораме (в реверберации, мягче)
             for (k in 0 until 8) {
                 val pan = 0.15 + 0.70 * ((k * 3) % 8) / 7.0
-                placedPluck(wL, wR, t0 + k * beat * 0.5, pan, arps[b][arpIdx[k]], 0.55, 0.070, 5.0, 0.0)
+                placedPluck(wL, wR, t0 + k * beat * 0.5, pan, arps[b][arpIdx[k]], 0.55, 0.042, 5.0, 0.0)
             }
         }
 
-        // объём: воздушная часть через две разные реверберации
-        val rL = reverb(wL, 0.85, 1.00, 0.80)
-        val rR = reverb(wR, 0.85, 1.14, 0.80)
+        // ---- саксофон: (позиция в долях от начала петли, MIDI, длительность в долях, подъезд, вибрато)
+        val phrase = arrayOf(
+            // фраза 1 (такты 1-4): спокойный вопрос
+            doubleArrayOf(0.5, 72.0, 1.0, 0.9, 0.0),      // C5
+            doubleArrayOf(1.5, 76.0, 1.5, 0.5, 0.30),     // E5 (долгая)
+            doubleArrayOf(3.0, 74.0, 0.5, 0.2, 0.0),      // D5
+            doubleArrayOf(3.5, 72.0, 0.5, 0.2, 0.0),      // C5
+            doubleArrayOf(4.0, 69.0, 1.5, 0.3, 0.25),     // A4
+            doubleArrayOf(5.5, 72.0, 0.5, 0.2, 0.0),      // C5
+            doubleArrayOf(6.0, 69.0, 1.5, 0.2, 0.25),     // A4
+            doubleArrayOf(7.5, 67.0, 0.5, 0.2, 0.0),      // G4
+            doubleArrayOf(8.0, 76.0, 1.0, 0.6, 0.20),     // E5
+            doubleArrayOf(9.0, 74.0, 0.5, 0.2, 0.0),      // D5
+            doubleArrayOf(9.5, 72.0, 0.5, 0.2, 0.0),      // C5
+            doubleArrayOf(10.0, 67.0, 2.0, 0.3, 0.30),    // G4 (долгая)
+            doubleArrayOf(12.0, 71.0, 1.0, 0.4, 0.15),    // B4
+            doubleArrayOf(13.0, 74.0, 1.0, 0.3, 0.15),    // D5
+            doubleArrayOf(14.0, 71.0, 1.0, 0.3, 0.15),    // B4
+            doubleArrayOf(15.0, 69.0, 0.5, 0.2, 0.0),     // A4
+            doubleArrayOf(15.5, 71.0, 0.5, 0.2, 0.0),     // B4
+            // фраза 2 (такты 5-8): выше и певучее
+            doubleArrayOf(16.0, 76.0, 2.0, 0.8, 0.35),    // E5 (долгая)
+            doubleArrayOf(18.0, 79.0, 1.0, 0.4, 0.25),    // G5
+            doubleArrayOf(19.0, 76.0, 0.5, 0.2, 0.0),     // E5
+            doubleArrayOf(19.5, 74.0, 0.5, 0.2, 0.0),     // D5
+            doubleArrayOf(20.0, 72.0, 1.5, 0.3, 0.25),    // C5
+            doubleArrayOf(21.5, 69.0, 0.5, 0.2, 0.0),     // A4
+            doubleArrayOf(22.0, 72.0, 1.0, 0.2, 0.15),    // C5
+            doubleArrayOf(23.0, 77.0, 1.0, 0.3, 0.20),    // F5
+            doubleArrayOf(24.0, 76.0, 1.5, 0.4, 0.25),    // E5
+            doubleArrayOf(25.5, 74.0, 0.5, 0.2, 0.0),     // D5
+            doubleArrayOf(26.0, 77.0, 1.0, 0.3, 0.20),    // F5
+            doubleArrayOf(27.0, 76.0, 0.5, 0.2, 0.0),     // E5
+            doubleArrayOf(27.5, 74.0, 0.5, 0.2, 0.0),     // D5
+            doubleArrayOf(28.0, 71.0, 1.0, 0.4, 0.15),    // B4
+            doubleArrayOf(29.0, 68.0, 1.0, 0.3, 0.15),    // G#4 (ведущий тон)
+            doubleArrayOf(30.0, 71.0, 1.5, 0.3, 0.30)     // B4 (подводит к началу петли)
+        )
+        for (nt in phrase) {
+            val ts = nt[0] * beat + jit(9.0)
+            val dur = nt[2] * beat * 0.94
+            addSax(sax, ts, midiHz(nt[1].toInt()), dur, 0.19 * vel(0.07), nt[3], nt[4], rnd)
+        }
+        // саксофон: сухой сигнал чуть правее центра, эхо пунктирной восьмой «пинг-понг», отправка в реверберацию
+        val d1 = (beat * 0.75 * SR).toInt()
+        for (i in 0 until total) {
+            val x = sax[i]
+            if (x == 0.0) continue
+            dL[i] += x * 0.77
+            dR[i] += x * 0.64
+            wL[i] += x * 0.34
+            wR[i] += x * 0.34
+            if (i + d1 < total) wR[i + d1] += x * 0.20
+            if (i + 2 * d1 < total) wL[i + 2 * d1] += x * 0.11
+        }
+
+        // объём: воздушная часть через две разные реверберации (чуть просторнее прежнего)
+        val rL = reverb(wL, 0.90, 1.05, 0.82)
+        val rR = reverb(wR, 0.90, 1.19, 0.82)
         val outL = DoubleArray(loopN)
         val outR = DoubleArray(loopN)
         for (i in 0 until total) {
@@ -1843,8 +1990,20 @@ object AudioEngine {
         }
         highpass(outL, 70.0, 2)
         highpass(outR, 70.0, 2)
-        softLowpass(outL, 2800.0, 2)
-        softLowpass(outR, 2800.0, 2)
+        softLowpass(outL, 2600.0, 2)
+        softLowpass(outR, 2600.0, 2)
+        // «ламповая» мягкая склейка: общая нормировка по обоим каналам и плавное насыщение пиков
+        var peak = 0.0
+        for (i in 0 until loopN) peak = max(peak, max(abs(outL[i]), abs(outR[i])))
+        if (peak > 0.0) {
+            val k = 1.0 / peak
+            val drive = 1.5
+            val norm = 1.0 / kotlin.math.tanh(drive)
+            for (i in 0 until loopN) {
+                outL[i] = kotlin.math.tanh(outL[i] * k * drive) * norm
+                outR[i] = kotlin.math.tanh(outR[i] * k * drive) * norm
+            }
+        }
         return Pair(outL, outR)
     }
 
