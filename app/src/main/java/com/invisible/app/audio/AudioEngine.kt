@@ -27,6 +27,10 @@ import kotlin.random.Random
 object AudioEngine {
 
     private const val SR = 44100
+
+    /** Общий множитель громкости звуков внутри виджетов (Wi-Fi, GPS, SOTA, шутки): тише, чем раньше. */
+    private const val WIDGET_GAIN = 0.62
+    private const val WEATHER_GAIN = 0.80
     private const val TWO_PI = 2.0 * PI
 
     @Volatile
@@ -88,18 +92,18 @@ object AudioEngine {
         }
 
     // Единые точки доступа к кэшу (warmUp и воспроизведение используют один и тот же уровень).
-    private fun pcmSleep() = cached("sleep", 0.38) { genSleepAmbient() }
-    private fun pcmWifi1() = cached("wifi1", 0.50) { genWifiScan1() }
-    private fun pcmWifi2() = cached("wifi2", 0.55) { genWifiScan2() }
-    private fun pcmLan1() = cachedStereo("lan1", 0.50) { genLanScan1() }
-    private fun pcmLan2() = cachedStereo("lan2", 0.52) { genLanScan2() }
-    private fun pcmGps1() = cachedStereo("gpsx1", 0.55) { genGpsExchange1() }
-    private fun pcmGps2() = cachedStereo("gpsx2", 0.58) { genGpsExchange2() }
-    private fun pcmSotaRx() = cached("sotarx", 0.42) { genSotaReceive() }
-    private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24) { genWeather(kind) }
-    private fun pcmJoke() = cached("joke", 0.45) { genJokeButton() }
-    private fun pcmHomeMusic() = cached("homejazz", HOME_MUSIC_LEVEL) { genHomeJazz() }
-    private fun pcmSplashMusic() = cached("splashgroove", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
+    private fun pcmSleep() = cached("sleep", 0.38 * WIDGET_GAIN) { genSleepAmbient() }
+    private fun pcmWifi1() = cached("wifi1", 0.50 * WIDGET_GAIN) { genWifiScan1() }
+    private fun pcmWifi2() = cached("wifi2", 0.55 * WIDGET_GAIN) { genWifiScan2() }
+    private fun pcmLan1() = cachedStereo("lan1", 0.50 * WIDGET_GAIN) { genLanScan1() }
+    private fun pcmLan2() = cachedStereo("lan2", 0.52 * WIDGET_GAIN) { genLanScan2() }
+    private fun pcmGps1() = cachedStereo("gpsx1", 0.55 * WIDGET_GAIN) { genGpsExchange1() }
+    private fun pcmGps2() = cachedStereo("gpsx2", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
+    private fun pcmSotaRx() = cached("sotarx", 0.42 * WIDGET_GAIN) { genSotaReceive() }
+    private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
+    private fun pcmJoke() = cached("joke", 0.45 * WIDGET_GAIN) { genJokeButton() }
+    private fun pcmHomeMusic() = cachedStereo("homeambient", HOME_MUSIC_LEVEL) { genHomeAmbient() }
+    private fun pcmSplashMusic() = cachedStereo("splashgroove3d", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
 
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
@@ -113,13 +117,13 @@ object AudioEngine {
                 // 2) короткие звуки кнопок
                 cached("click") { genClick() }
                 cached("back") { genBack() }
-                cachedStereo("sonar", 0.80) { genSonarStereo() }
+                cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() }
                 cached("hoho") { genHoHo() }
                 cachedStereo("icq") { genIcqStereo() }
-                cached("wifisearch", 0.60) { genWifiSearch() }
-                cached("gpslink", 0.55) { genGpsLink() }
-                cached("share", 0.60) { genShareChime() }
-                cached("sota", 0.45) { genSotaPulse() }
+                cached("wifisearch", 0.60 * WIDGET_GAIN) { genWifiSearch() }
+                cached("gpslink", 0.55 * WIDGET_GAIN) { genGpsLink() }
+                cached("share", 0.60 * WIDGET_GAIN) { genShareChime() }
+                cached("sota", 0.45 * WIDGET_GAIN) { genSotaPulse() }
                 for (k in TILE_CHORDS.indices) cached("tile$k", 0.50) { genTile(k) }
                 pcmSleep()
                 pcmWifi1()
@@ -145,7 +149,7 @@ object AudioEngine {
 
     /** Глубокий мягкий стерео-импульс сонара: низкий тон, плавная атака, длинное затухание. */
     fun sonar() {
-        if (enabled) playLazy(stereo = true) { cachedStereo("sonar", 0.80) { genSonarStereo() } }
+        if (enabled) playLazy(stereo = true) { cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() } }
     }
 
     /**
@@ -154,17 +158,17 @@ object AudioEngine {
      * «сеть найдена». Всё ниже ~2 кГц, без писка.
      */
     fun softScan() {
-        if (enabled) playLazy { cached("wifisearch", 0.60) { genWifiSearch() } }
+        if (enabled) playLazy { cached("wifisearch", 0.60 * WIDGET_GAIN) { genWifiSearch() } }
     }
 
     /** Обмен сигналами GPS: космический перелив (плавные глиссандо и каскад пентатоники). */
     fun gpsLink() {
-        if (enabled) playLazy { cached("gpslink", 0.55) { genGpsLink() } }
+        if (enabled) playLazy { cached("gpslink", 0.55 * WIDGET_GAIN) { genGpsLink() } }
     }
 
     /** Мелодичный мягкий звук кнопки «Поделиться координатами». */
     fun shareChime() {
-        if (enabled) playLazy { cached("share", 0.60) { genShareChime() } }
+        if (enabled) playLazy { cached("share", 0.60 * WIDGET_GAIN) { genShareChime() } }
     }
 
     /** Мягкий уникальный аккорд для плитки главного экрана (kind = 0..5). */
@@ -176,7 +180,7 @@ object AudioEngine {
 
     /** Передача сигнала SOTA: плавный радиоимпульс от вышки и мягкий «приём» на телефоне. */
     fun dataTransfer() {
-        if (enabled) playLazy { cached("sota", 0.45) { genSotaPulse() } }
+        if (enabled) playLazy { cached("sota", 0.45 * WIDGET_GAIN) { genSotaPulse() } }
     }
 
     /**
@@ -192,7 +196,7 @@ object AudioEngine {
      * Плавно (косинусная кривая) гасит громкость всех звуков заставки за [durationMs] мс
      * и затем останавливает их. Звуки главного экрана не затрагиваются.
      */
-    fun fadeOutSplash(durationMs: Long = 900L) {
+    fun fadeOutSplash(durationMs: Long = 1800L) {
         stopSplashMusic(durationMs)
         Thread {
             try {
@@ -273,7 +277,7 @@ object AudioEngine {
 
     // ------------------------------------------------------- музыка главного экрана
 
-    private const val HOME_MUSIC_LEVEL = 0.26
+    private const val HOME_MUSIC_LEVEL = 0.20
     private const val HOME_BEAT_SEC = 60.0 / 72.0         // 72 удара в минуту: неспешный джаз-баллад
     private const val HOME_BARS = 8
     private const val HOME_LOOP_SEC = HOME_BEAT_SEC * 4.0 * HOME_BARS   // ≈ 26.7 с
@@ -283,7 +287,7 @@ object AudioEngine {
     /** Темп заставки: 100 уд/мин. Шар на заставке пульсирует ровно в этот такт (SplashScreen.BEAT_S). */
     private const val SPLASH_BEAT_SEC = 0.6
     private const val SPLASH_LOOP_SEC = SPLASH_BEAT_SEC * 16.0          // 4 такта по 4 доли = 9.6 с
-    private const val SPLASH_TAIL_SEC = 1.6
+    private const val SPLASH_TAIL_SEC = 2.4
 
     private val homeLock = Any()
     private var homeTrack: AudioTrack? = null
@@ -309,10 +313,10 @@ object AudioEngine {
             var track: AudioTrack? = null
             try {
                 val samples = pcmHomeMusic()
-                val tr = buildTrack(samples, false)
+                val tr = buildTrack(samples, true)
                 track = tr
                 tr.write(samples, 0, samples.size)
-                tr.setLoopPoints(0, samples.size, -1)
+                tr.setLoopPoints(0, samples.size / 2, -1)
                 tr.setVolume(0f)
                 val ok = synchronized(homeLock) {
                     if (gen == homeGen) {
@@ -325,7 +329,7 @@ object AudioEngine {
                     return@Thread
                 }
                 tr.play()
-                val steps = 60
+                val steps = 80
                 for (s in 1..steps) {
                     val alive = synchronized(homeLock) { gen == homeGen }
                     if (!alive) break
@@ -354,7 +358,7 @@ object AudioEngine {
             homeTrack = null
             t
         }
-        if (tr != null) fadeAndRelease(tr, 900L)
+        if (tr != null) fadeAndRelease(tr, 1800L)
     }
 
     // ------------------------------------------------------- музыка заставки
@@ -383,10 +387,10 @@ object AudioEngine {
             var track: AudioTrack? = null
             try {
                 val samples = pcmSplashMusic()
-                val tr = buildTrack(samples, false)
+                val tr = buildTrack(samples, true)
                 track = tr
                 tr.write(samples, 0, samples.size)
-                tr.setLoopPoints(0, samples.size, -1)
+                tr.setLoopPoints(0, samples.size / 2, -1)
                 tr.setVolume(0f)
                 val ok = synchronized(splashLock) {
                     if (gen == splashGen) {
@@ -399,7 +403,7 @@ object AudioEngine {
                     return@Thread
                 }
                 tr.play()
-                val steps = 25
+                val steps = 50
                 for (s in 1..steps) {
                     val alive = synchronized(splashLock) { gen == splashGen }
                     if (!alive) break
@@ -420,7 +424,7 @@ object AudioEngine {
     }
 
     /** Плавно гасит и освобождает музыку заставки. Безопасно вызывать сколько угодно раз. */
-    fun stopSplashMusic(durationMs: Long = 900L) {
+    fun stopSplashMusic(durationMs: Long = 1800L) {
         val tr = synchronized(splashLock) {
             splashGen++
             splashActive = false
@@ -515,7 +519,7 @@ object AudioEngine {
             weatherTrack = null
             t
         }
-        if (tr != null) fadeAndRelease(tr, 800L)
+        if (tr != null) fadeAndRelease(tr, 1600L)
     }
 
     private fun fadeAndRelease(tr: AudioTrack, durationMs: Long) {
@@ -1639,17 +1643,76 @@ object AudioEngine {
         return out
     }
 
+    /** Мягкая малая: тёплый тон 185 Гц и приглушённый шумовой «шлепок», без резкой атаки. */
+    private fun addSnare(out: DoubleArray, startSec: Double, vol: Double, rnd: Random) {
+        val start = (startSec * SR).toInt()
+        val n = (0.22 * SR).toInt()
+        var lp = 0.0
+        val a = 1.0 - exp(-TWO_PI * 2600.0 / SR)
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            val atk = sin(0.5 * PI * min(1.0, t / 0.003)).let { it * it }
+            lp += a * ((rnd.nextDouble() * 2.0 - 1.0) - lp)
+            val body = sin(TWO_PI * (185.0 + 40.0 * exp(-t * 30.0)) * t) * exp(-t * 20.0)
+            out[idx] += vol * atk * (0.55 * body + 0.75 * lp * exp(-t * 17.0))
+        }
+    }
+
+    /** Тихий закрытый хэт: узкая полоса шума 1.5-4.5 кГц, очень короткое затухание. */
+    private fun addHat(out: DoubleArray, startSec: Double, vol: Double, rnd: Random) {
+        val start = (startSec * SR).toInt()
+        val n = (0.07 * SR).toInt()
+        var lpHi = 0.0
+        var lpLo = 0.0
+        val aHi = 1.0 - exp(-TWO_PI * 4500.0 / SR)
+        val aLo = 1.0 - exp(-TWO_PI * 1500.0 / SR)
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            val x = rnd.nextDouble() * 2.0 - 1.0
+            lpHi += aHi * (x - lpHi)
+            lpLo += aLo * (x - lpLo)
+            val env = sin(0.5 * PI * min(1.0, t / 0.004)).let { it * it } * exp(-t * 55.0)
+            out[idx] += vol * env * (lpHi - lpLo)
+        }
+    }
+
+    /** Том: синус с падающей высотой, мягкая атака, округлое затухание. */
+    private fun addTom(out: DoubleArray, startSec: Double, freq: Double, vol: Double) {
+        val start = (startSec * SR).toInt()
+        val n = (0.42 * SR).toInt()
+        var phase = 0.0
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= out.size) break
+            val t = i.toDouble() / SR
+            phase += TWO_PI * (freq * (1.0 + 0.55 * exp(-t * 14.0))) / SR
+            var env = sin(0.5 * PI * min(1.0, t / 0.004)).let { it * it } * exp(-t * 8.0)
+            if (t > 0.34) env *= 0.5 * (1.0 + cos(PI * (t - 0.34) / 0.08))
+            out[idx] += vol * env * (sin(phase) + 0.25 * sin(2.0 * phase) * exp(-t * 14.0))
+        }
+    }
+
     /**
-     * Музыка заставки: 100 уд/мин, 4 такта (Am · F · C · G). Бочка на каждую долю, мягкий бас на
-     * слабых восьмых, нежный пэд и тихое арпеджио. Никакой реверберации и шума: звук чистый,
-     * без металлического «скрежета». Всё ниже 70 Гц срезано, выше 2 кГц мягко приглушено.
+     * Музыка заставки (стерео, объёмная): 100 уд/мин, 4 такта (Am · F · C · G). Бочка на каждую долю,
+     * малая на 2 и 4, тихий хэт на восьмых, томы-«проход» в конце 4-го такта, мягкий бас на слабых
+     * восьмых. Пэд расстроен влево/вправо, арпеджио ходит по панораме, всё «воздушное» прогоняется через
+     * две разные реверберации (L/R), поэтому звук шире и глубже. Низы срезаны, верх приглушён.
      */
-    private fun genSplashGroove(): DoubleArray {
+    private fun genSplashGroove(): Pair<DoubleArray, DoubleArray> {
         val beat = SPLASH_BEAT_SEC
         val bar = beat * 4.0
         val loopN = (SPLASH_LOOP_SEC * SR).toInt()
         val tailN = (SPLASH_TAIL_SEC * SR).toInt()
-        val buf = DoubleArray(loopN + tailN)
+        val total = loopN + tailN
+        val dL = DoubleArray(total)
+        val dR = DoubleArray(total)
+        val wL = DoubleArray(total)
+        val wR = DoubleArray(total)
+        val rnd = Random(21)
 
         val roots = doubleArrayOf(110.00, 87.31, 130.81, 98.00)       // A2 F2 C3 G2
         val pads = arrayOf(
@@ -1670,24 +1733,132 @@ object AudioEngine {
         for (b in 0 until 4) {
             val t0 = b * bar
             for (k in 0 until 4) {
-                addKick(buf, t0 + k * beat, kickVol[k])
-                // бас на слабых восьмых: корень, корень, квинта, корень
+                val tk = t0 + k * beat
+                // бочка и бас — по центру
+                placed(dL, dR, tk, 0.40, 0.5) { addKick(it, 0.0, kickVol[k]) }
                 val f = if (k == 2) roots[b] * 1.5 else roots[b]
-                addBass(buf, t0 + (k + 0.5) * beat, f, beat * 0.46, 0.50, 6.0)
+                placed(dL, dR, t0 + (k + 0.5) * beat, beat * 0.5, 0.5) { addBass(it, 0.0, f, beat * 0.46, 0.50, 6.0) }
+                // малая на 2 и 4: сухая + отправка в реверберацию
+                if (k == 1 || k == 3) {
+                    placed(dL, dR, tk, 0.25, 0.46) { addSnare(it, 0.0, 0.34, rnd) }
+                    placed(wL, wR, tk, 0.25, 0.54) { addSnare(it, 0.0, 0.22, rnd) }
+                }
+                // хэт на восьмых, лёгкий «пинг-понг» по панораме
+                val hv = if (k % 2 == 0) 0.16 else 0.11
+                placed(dL, dR, tk + 0.5 * beat, 0.08, if (k % 2 == 0) 0.35 else 0.65) { addHat(it, 0.0, hv, rnd) }
+                // проходная дробь на 16-х перед повтором петли
+                if (b == 3 && k == 3) {
+                    placed(dL, dR, tk + 0.75 * beat, 0.08, 0.60) { addHat(it, 0.0, 0.10, rnd) }
+                }
             }
-            for (f in pads[b]) addSwell(buf, t0, bar + 0.5, f, 0.040)
+            // том-проход: последний такт петли
+            if (b == 3) {
+                val tomFreq = doubleArrayOf(165.0, 140.0, 118.0, 98.0)
+                val tomPan = doubleArrayOf(0.30, 0.42, 0.58, 0.70)
+                val tomT = doubleArrayOf(2.5, 2.75, 3.25, 3.5)
+                for (j in 0..3) {
+                    placed(dL, dR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.50) }
+                    placed(wL, wR, t0 + tomT[j] * beat, 0.44, tomPan[j]) { addTom(it, 0.0, tomFreq[j], 0.22) }
+                }
+            }
+            // пэд: расстроен влево/вправо, плюс «воздушная» октава
+            for (f in pads[b]) {
+                addSwell(wL, t0, bar + 0.5, f * 0.997, 0.040)
+                addSwell(wR, t0, bar + 0.5, f * 1.003, 0.040)
+                addSwell(wL, t0, bar + 0.5, f * 2.0 * 1.001, 0.012)
+                addSwell(wR, t0, bar + 0.5, f * 2.0 * 0.999, 0.012)
+            }
+            // арпеджио ходит слева направо
             for (k in 0 until 8) {
-                addPluck(buf, t0 + k * beat * 0.5, arps[b][arpIdx[k]], 0.5, 0.050, 5.0, 0.0)
+                val pan = 0.15 + 0.70 * ((k * 3) % 8) / 7.0
+                placedPluck(wL, wR, t0 + k * beat * 0.5, pan, arps[b][arpIdx[k]], 0.55, 0.070, 5.0, 0.0)
             }
         }
 
-        highpass(buf, 70.0, 2)
-        softLowpass(buf, 2000.0, 2)
+        // объём: воздушная часть через две разные реверберации
+        val rL = reverb(wL, 0.85, 1.00, 0.80)
+        val rR = reverb(wR, 0.85, 1.14, 0.80)
+        val outL = DoubleArray(loopN)
+        val outR = DoubleArray(loopN)
+        for (i in 0 until total) {
+            val l = dL[i] + rL[i]
+            val r = dR[i] + rR[i]
+            val idx = if (i < loopN) i else i - loopN
+            if (idx < loopN) {
+                outL[idx] += l
+                outR[idx] += r
+            }
+        }
+        highpass(outL, 70.0, 2)
+        highpass(outR, 70.0, 2)
+        softLowpass(outL, 2800.0, 2)
+        softLowpass(outR, 2800.0, 2)
+        return Pair(outL, outR)
+    }
 
-        val out = DoubleArray(loopN)
-        for (i in 0 until loopN) out[i] = buf[i]
-        for (i in 0 until tailN) if (i < loopN) out[i] += buf[loopN + i]
-        return out
+    /**
+     * Музыка главного экрана (стерео): нежный ambient без ритма. Аккорды Am9 · Fmaj7 · Cmaj7 · G6
+     * по 8 с (петля 32 с), пэд медленно «дышит» и перетекает из аккорда в аккорд, тихий протяжный бас,
+     * редкий мягкий перебор арфы в начале аккорда и несколько колокольчиков. Ни барабанов, ни пульса.
+     */
+    private fun genHomeAmbient(): Pair<DoubleArray, DoubleArray> {
+        val chordSec = 8.0
+        val loopN = (chordSec * 4.0 * SR).toInt()
+        val tailN = (4.5 * SR).toInt()
+        val total = loopN + tailN
+        val wL = DoubleArray(total)
+        val wR = DoubleArray(total)
+        val rnd = Random(5)
+
+        val chords = arrayOf(
+            doubleArrayOf(220.00, 261.63, 329.63, 493.88),   // Am9
+            doubleArrayOf(174.61, 220.00, 261.63, 329.63),   // Fmaj7
+            doubleArrayOf(261.63, 329.63, 392.00, 493.88),   // Cmaj7
+            doubleArrayOf(196.00, 246.94, 293.66, 329.63)    // G6/9
+        )
+        val bass = doubleArrayOf(110.00, 87.31, 130.81, 98.00)
+        val bells = arrayOf(
+            doubleArrayOf(659.25, 587.33, 523.25),
+            doubleArrayOf(523.25, 440.00, 659.25),
+            doubleArrayOf(783.99, 659.25, 587.33),
+            doubleArrayOf(587.33, 493.88, 392.00)
+        )
+
+        for (c in 0 until 4) {
+            val t0 = c * chordSec
+            for (f in chords[c]) {
+                addSwell(wL, t0, 11.0, f * 0.998, 0.045)
+                addSwell(wR, t0, 11.0, f * 1.002, 0.045)
+            }
+            placed(wL, wR, t0, 10.0, 0.5) { addVelvet(it, 0.0, bass[c], 9.5, 0.075, 1.4, 1.0, 0.8, 3.0, 0.0) }
+            // мягкий перебор арфы вверх
+            for (k in chords[c].indices) {
+                val pan = 0.25 + 0.5 * k / (chords[c].size - 1.0)
+                placedPluck(wL, wR, t0 + 0.4 + k * 0.38, pan, chords[c][k] * 2.0, 3.0, 0.050, 1.1, 0.04)
+            }
+            // колокольчики, ноты и время слегка «плавают»
+            for (j in bells[c].indices) {
+                val at = t0 + 2.6 + j * 1.7 + rnd.nextDouble() * 0.5
+                placedPluck(wL, wR, at, 0.2 + 0.6 * rnd.nextDouble(), bells[c][j], 3.5, 0.060, 0.9, 0.06)
+            }
+        }
+
+        val rL = reverb(wL, 0.88, 1.15, 0.82)
+        val rR = reverb(wR, 0.88, 1.28, 0.82)
+        val outL = DoubleArray(loopN)
+        val outR = DoubleArray(loopN)
+        for (i in 0 until total) {
+            val idx = if (i < loopN) i else i - loopN
+            if (idx < loopN) {
+                outL[idx] += rL[i]
+                outR[idx] += rR[i]
+            }
+        }
+        highpass(outL, 75.0, 2)
+        highpass(outR, 75.0, 2)
+        softLowpass(outL, 2000.0, 3)
+        softLowpass(outR, 2000.0, 3)
+        return Pair(outL, outR)
     }
 
     // ------------------------------------------------- погодные фоны (петли 12 с)

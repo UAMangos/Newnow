@@ -631,39 +631,92 @@ private fun RoundTipButton(
     }
 }
 
-/** Окно «совет синоптика»: рамка по краям переливается всеми цветами радуги. */
+/**
+ * Окно «совет синоптика»: без рамки, только мягкая стеклянная подложка с градиентом цвета.
+ * Слева цветная планка, сверху «значок» с пульсирующей точкой, огромная кавычка-водяной знак,
+ * текст курсивом, снизу тонкая линия-акцент; хвостик-«выноска» смотрит на круглую кнопку.
+ */
 @Composable
 private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(22.dp)
-    val hue = phase * 360f
-    val rainbow = List(7) { i -> Color.hsv((hue + i * 60f) % 360f, 0.85f, 1f) }
-    val label = neonColor(phase + 0.35f)
-    Column(
+    val shape = RoundedCornerShape(26.dp)
+    val c1 = neonColor(phase)
+    val c2 = neonColor(phase + 0.45f)
+    val pulse = 0.55f + 0.45f * kotlin.math.sin(phase * 2f * Math.PI.toFloat() * 4f)
+    Box(
         modifier = modifier
             .drawBehind {
-                // мягкое свечение рамки
-                drawRoundRect(
-                    brush = Brush.sweepGradient(rainbow),
-                    cornerRadius = CornerRadius(22.dp.toPx()),
-                    alpha = 0.28f,
-                    style = Stroke(9.dp.toPx())
-                )
+                // хвостик-выноска к кнопке
+                val tail = Path().apply {
+                    moveTo(size.width - 2.dp.toPx(), size.height - 48.dp.toPx())
+                    lineTo(size.width + 11.dp.toPx(), size.height - 34.dp.toPx())
+                    lineTo(size.width - 2.dp.toPx(), size.height - 22.dp.toPx())
+                    close()
+                }
+                drawPath(tail, c2.copy(alpha = 0.26f))
             }
             .clip(shape)
-            .background(Color.Black.copy(alpha = 0.38f))
-            .border(2.dp, Brush.sweepGradient(rainbow), shape)
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        c1.copy(alpha = 0.26f),
+                        Color.Black.copy(alpha = 0.46f),
+                        c2.copy(alpha = 0.24f)
+                    )
+                )
+            )
+            .drawBehind {
+                // цветная планка слева
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(c1, c2)),
+                    topLeft = Offset(0f, 18.dp.toPx()),
+                    size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height - 36.dp.toPx()),
+                    cornerRadius = CornerRadius(2.dp.toPx())
+                )
+            }
     ) {
+        // водяной знак: огромная кавычка
         Text(
-            text = "совет синоптика",
-            style = clearStyle(15, FontWeight.SemiBold, label, LabelFont).copy(letterSpacing = 0.6.sp)
+            text = "\u201C",
+            style = clearStyle(120, FontWeight.Bold, Color.White.copy(alpha = 0.10f), SerifFont),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 14.dp, top = 0.dp)
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = text,
-            style = clearStyle(19, FontWeight.Normal, Color.White, SerifFont)
-                .copy(lineHeight = 27.sp, fontStyle = FontStyle.Italic)
-        )
+        Column(
+            modifier = Modifier.padding(start = 22.dp, end = 18.dp, top = 14.dp, bottom = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(9.dp)
+                        .drawBehind {
+                            drawCircle(c1.copy(alpha = 0.35f * pulse), radius = size.minDimension * 1.3f)
+                            drawCircle(c1.copy(alpha = pulse))
+                        }
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "СОВЕТ СИНОПТИКА",
+                    style = clearStyle(12, FontWeight.Bold, c1, LabelFont).copy(letterSpacing = 1.6.sp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = text,
+                style = clearStyle(20, FontWeight.Normal, Color.White, SerifFont)
+                    .copy(lineHeight = 28.sp, fontStyle = FontStyle.Italic)
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier
+                    .width(72.dp)
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(listOf(c1, c2, Color.Transparent)),
+                        RoundedCornerShape(1.dp)
+                    )
+            )
+        }
     }
 }
 

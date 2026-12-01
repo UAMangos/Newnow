@@ -52,7 +52,7 @@ private const val SPHERE_POINTS = 220
 private const val BEAT_S = 0.6f
 private const val SPLASH_TOTAL_S = 60f
 private const val SKIP_AFTER_S = 7f          // полоса заполняется ровно за 7 секунд
-private const val SOUND_FADE_MS = 900L
+private const val SOUND_FADE_MS = 1800L
 private const val TWO_PI = (2.0 * PI).toFloat()
 
 /** Линии между соседними точками шара (каркас). */
@@ -464,12 +464,6 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
 
             val cv = drawContext.canvas.nativeCanvas
             val lp = gfx.linePaint
-
-            // --- мягкое пятно света на «полу» под шаром (парение) ---
-            gfx.sprite(
-                cv, gfx.glow, c.x, c.y + ringR * 1.22f, ringR * 1.15f, ringR * 0.20f,
-                argb(coreI, (if (glow) 0.40f else 0.26f) * (0.7f + 0.3f * breath))
-            )
 
             // --- многослойное свечение: пять мягких слоёв-масок, каждый со своей фазой дыхания ---
             if (!glow) {
