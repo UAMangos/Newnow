@@ -1198,6 +1198,7 @@ object AudioEngine {
         val s = (startSec * SR).toInt()
         for (i in 0 until n) {
             val idx = s + i
+            if (idx < 0) continue
             if (idx >= l.size || idx >= r.size) break
             l[idx] += tmp[i] * gl
             r[idx] += tmp[i] * gr
@@ -1255,6 +1256,7 @@ object AudioEngine {
         val n = (durSec * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue   // ноты с началом до нуля (напр. t0 - 0.2 на 1-м такте) не должны ронять синтез
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val env = sin(PI * i.toDouble() / n).let { it * it }
