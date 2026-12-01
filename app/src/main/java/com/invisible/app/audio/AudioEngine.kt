@@ -68,9 +68,15 @@ object AudioEngine {
     /** Папка кэша приложения: длинная музыка сохраняется на диск и при следующих запусках стартует мгновенно. */
     fun init(context: android.content.Context) {
         diskDir = context.applicationContext.cacheDir
+        // удаляем кэш устаревших версий музыки (старые имена), чтобы не занимал место
+        try {
+            diskDir?.listFiles { f -> f.name.startsWith("snd_") && f.name.removePrefix("snd_").removeSuffix(".pcm").removeSuffix(".tmp") !in persistent }
+                ?.forEach { it.delete() }
+        } catch (_: Throwable) {
+        }
     }
 
-    private val persistent = setOf("splashgroove4", "homeambient")
+    private val persistent = setOf("splashsax5", "homeambient")
 
     private fun readDisk(name: String): ShortArray? {
         val d = diskDir ?: return null
@@ -81,7 +87,7 @@ object AudioEngine {
                 val sb = java.nio.ByteBuffer.wrap(f.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                 ShortArray(sb.remaining()).also { sb.get(it) }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -95,7 +101,7 @@ object AudioEngine {
             val tmp = java.io.File(d, "snd_$name.tmp")
             tmp.writeBytes(bb.array())
             tmp.renameTo(java.io.File(d, "snd_$name.pcm"))
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -171,7 +177,8 @@ object AudioEngine {
                 pcmGps2()
                 pcmSotaRx()
                 pcmJoke()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
+                // OutOfMemoryError тоже не должен ронять фоновый поток молча
             }
         }.start()
     }
@@ -374,7 +381,7 @@ object AudioEngine {
                     runCatching { tr.setVolume(g) }
                     Thread.sleep(40L)
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 runCatching { track?.release() }
                 synchronized(homeLock) {
                     if (gen == homeGen) {
@@ -449,7 +456,8 @@ object AudioEngine {
                     runCatching { tr.setVolume(g) }
                     Thread.sleep(40L)
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
+                // в т.ч. OutOfMemoryError при синтезе: состояние сбрасываем, иначе музыка больше не запустится
                 runCatching { track?.release() }
                 synchronized(splashLock) {
                     if (gen == splashGen) {

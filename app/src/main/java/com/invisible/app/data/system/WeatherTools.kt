@@ -172,7 +172,10 @@ object WeatherTools {
                 val l = lm.getLastKnownLocation(p) ?: continue
                 if (p == LocationManager.GPS_PROVIDER) {
                     val g = gpsKnown
-                    if (now - l.time <= GPS_MAX_AGE_MS && (g == null || l.time > g.time)) gpsKnown = l
+                    // позиция из GPS-экрана в приоритете; системная «последняя известная» берётся, только если она новее
+                    // не меньше чем на минуту и не грубее (иначе остаётся то, что видит пользователь на экране GPS)
+                    val usable = now - l.time <= GPS_MAX_AGE_MS && (!l.hasAccuracy() || l.accuracy <= 500f)
+                    if (usable && (g == null || l.time > g.time + 60_000L)) gpsKnown = l
                 } else {
                     val n = netKnown
                     if (n == null || l.time > n.time) netKnown = l

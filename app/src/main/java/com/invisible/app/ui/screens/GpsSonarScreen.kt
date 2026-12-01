@@ -235,11 +235,11 @@ private fun GpsContent() {
     DisposableEffect(attempt) {
         if (attempt == 0) return@DisposableEffect onDispose { }
         val accept: (Location) -> Unit = { loc ->
-            // общая точка для экрана «Погода»: координаты GPS-навигации в приоритете
-            com.invisible.app.data.system.GpsFixStore.publish(loc)
             val cur = location
             if (cur == null || loc.accuracy <= cur.accuracy + 5f || loc.time > cur.time + 10000L) {
                 location = loc
+                // общая точка для экрана «Погода»: ровно та же позиция, что показана на этом экране
+                com.invisible.app.data.system.GpsFixStore.publish(loc)
             }
         }
         val listener = object : LocationListenerCompat {
@@ -1233,6 +1233,14 @@ private fun DrawScope.drawSpace(
     fun screen(v: GpsV3): Offset = Offset(c0.x + soft(v.x, limX) * r0, c0.y + soft(v.y, limY) * r0)
     val sat0 = sats[0]
 
+    // спутники за Землёй рисуются до неё: планета честно их закрывает, и они не «сливаются» с поверхностью
+    if (satK > 0.05f) {
+        for ((i, s) in alive.filter { it.value.v.z < 0f }.sortedBy { it.value.v.z }) {
+            val szS = r0 * GPS_SAT_SZ * s.sc * satK * 0.85f
+            drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
+        }
+    }
+
     drawGpsEarth(earth, clock * 3f, glowOn, geo, zoomScale, if (zoomT > 0.02f) countryIso else null, gpsSmooth(zoomT * 2f), tw)
 
     // орбитальные кольца: главная орбита и окружности танца
@@ -1429,20 +1437,24 @@ private fun DrawScope.drawSpace(
     // точка пользователя и флаг на столице
     drawGpsMarkers(earth, user, flagPos, markerT, tw, flag, flagScale, flagPaint, zoomT)
 
-    // спутники поверх: сначала дальние, затем ближние
+    // спутники перед Землёй: тёмный ореол-подложка отделяет золотой корпус и свечение от поверхности планеты
     if (satK > 0.05f) {
-        for ((i, s) in alive.sortedBy { it.value.v.z }) {
-            val hidden = !s.vis && s.v.z < 0f
-            val szS = r0 * GPS_SAT_SZ * s.sc * satK * (if (hidden) 0.85f else 1f)
-            if (hidden) {
-                // за Землёй спутник не исчезает: он просвечивает приглушённо
-                val layerPaint = androidx.compose.ui.graphics.Paint().apply { alpha = 0.42f }
-                drawContext.canvas.saveLayer(Rect(0f, 0f, size.width, size.height), layerPaint)
-                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
-                drawContext.canvas.restore()
-            } else {
-                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
+        for ((i, s) in alive.filter { it.value.v.z >= 0f }.sortedBy { it.value.v.z }) {
+            val szS = r0 * GPS_SAT_SZ * s.sc * satK
+            val p = screen(s.v)
+            val dEarth = sqrt((p.x - c0.x) * (p.x - c0.x) + (p.y - c0.y) * (p.y - c0.y))
+            if (dEarth < r + szS * 3f) {
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Color(0xFF02040C).copy(alpha = 0.78f), Color(0xFF02040C).copy(alpha = 0.55f), Color.Transparent),
+                        center = p,
+                        radius = szS * 2.6f
+                    ),
+                    radius = szS * 2.6f,
+                    center = p
+                )
             }
+            drawGpsSatellite(p, szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
         }
     }
 }
