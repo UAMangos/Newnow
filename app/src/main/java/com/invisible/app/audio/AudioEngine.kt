@@ -70,7 +70,7 @@ object AudioEngine {
         diskDir = context.applicationContext.cacheDir
     }
 
-    private val persistent = setOf("splashgroove4", "homeambient")
+    private val persistent = setOf("splashsax6", "homeambient")
 
     private fun readDisk(name: String): ShortArray? {
         val d = diskDir ?: return null
