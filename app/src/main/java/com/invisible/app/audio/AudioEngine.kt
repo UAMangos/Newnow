@@ -147,7 +147,11 @@ object AudioEngine {
         Thread {
             try {
                 // 1) музыка заставки нужна первой: считаем с обычным приоритетом, чтобы она стартовала без опоздания
-                pcmSplashMusic()
+                try {
+                    pcmSplashMusic()
+                } catch (e: Throwable) {
+                    android.util.Log.e("AudioEngine", "splash music synth failed", e)
+                }
                 // остальное — в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
                 Thread.currentThread().priority = Thread.MIN_PRIORITY
                 pcmHomeMusic()
@@ -455,7 +459,8 @@ object AudioEngine {
                     runCatching { tr.setVolume(g) }
                     Thread.sleep(40L)
                 }
-            } catch (_: Exception) {
+            } catch (e: Throwable) {
+                android.util.Log.e("AudioEngine", "splash music play failed", e)
                 runCatching { track?.release() }
                 synchronized(splashLock) {
                     if (gen == splashGen) {
@@ -609,6 +614,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val p = i.toDouble() / n
             val f = f0 + (f1 - f0) * p
@@ -633,6 +639,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val p = i.toDouble() / n
@@ -684,6 +691,7 @@ object AudioEngine {
         val n = (durSec * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val env = (1.0 - exp(-t * 180.0)) * exp(-decay * t)
@@ -857,6 +865,7 @@ object AudioEngine {
         var lp = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val p = i.toDouble() / n
@@ -944,6 +953,7 @@ object AudioEngine {
         val n = (durSec * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             var env = when {
@@ -983,6 +993,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val f = f1 + (f0 - f1) * exp(-3.0 * t)
@@ -1057,6 +1068,7 @@ object AudioEngine {
         val n = (durSec * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             var env = when {
@@ -1084,6 +1096,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val p = i.toDouble() / n
@@ -1111,6 +1124,7 @@ object AudioEngine {
         val q = 0.35
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val p = i.toDouble() / n
             val fc = fa + (fb - fa) * smooth(p)
@@ -1218,6 +1232,7 @@ object AudioEngine {
         val s = (startSec * SR).toInt()
         for (i in 0 until n) {
             val idx = s + i
+            if (idx < 0) continue
             if (idx >= l.size || idx >= r.size) break
             l[idx] += tmp[i] * gl
             r[idx] += tmp[i] * gr
@@ -1258,6 +1273,7 @@ object AudioEngine {
         val rel = min(0.25, durSec * 0.4)
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             var env = sin(0.5 * PI * min(1.0, t / 0.012)).let { it * it } * exp(-decay * t)
@@ -1275,6 +1291,7 @@ object AudioEngine {
         val n = (durSec * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val env = sin(PI * i.toDouble() / n).let { it * it }
@@ -1580,6 +1597,7 @@ object AudioEngine {
         val rel = min(0.20, durSec * 0.4)
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             var env = sin(0.5 * PI * min(1.0, t / 0.010)).let { it * it } * exp(-1.5 * t)
@@ -1605,6 +1623,7 @@ object AudioEngine {
         val rel = min(0.12, durSec * 0.3)
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             var env = sin(0.5 * PI * min(1.0, t / 0.012)).let { it * it } * exp(-decay * t)
@@ -1623,6 +1642,7 @@ object AudioEngine {
         val n = (0.07 * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val env = sin(0.5 * PI * min(1.0, i / (0.006 * SR))).let { it * it } * exp(-i / (0.020 * SR))
             out[idx] += vol * env * (rnd.nextDouble() * 2.0 - 1.0)
@@ -1641,6 +1661,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             phase += TWO_PI * (95.0 + 75.0 * exp(-t * 22.0)) / SR
@@ -1740,6 +1761,7 @@ object AudioEngine {
         val a = 1.0 - exp(-TWO_PI * 2600.0 / SR)
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val atk = sin(0.5 * PI * min(1.0, t / 0.003)).let { it * it }
@@ -1759,6 +1781,7 @@ object AudioEngine {
         val aLo = 1.0 - exp(-TWO_PI * 1500.0 / SR)
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val x = rnd.nextDouble() * 2.0 - 1.0
@@ -1776,6 +1799,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             phase += TWO_PI * (freq * (1.0 + 0.55 * exp(-t * 14.0))) / SR
@@ -1809,6 +1833,7 @@ object AudioEngine {
         var phase = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             // огибающая: мягкая атака 40 мс, лёгкий «нажим» в начале, медленный спад, release
@@ -2192,6 +2217,7 @@ object AudioEngine {
         val n = (0.16 * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val ph = TWO_PI * (freq * t + 0.18 * freq * (t - (1.0 - exp(-50.0 * t)) / 50.0))
@@ -2210,6 +2236,7 @@ object AudioEngine {
         var l2 = 0.0
         for (i in 0 until n) {
             val idx = start + i
+            if (idx < 0) continue
             if (idx >= out.size) break
             val x = rnd.nextDouble() * 2.0 - 1.0
             l1 += a1 * (x - l1)
