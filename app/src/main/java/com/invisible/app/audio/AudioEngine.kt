@@ -3,6 +3,8 @@ package com.invisible.app.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import com.invisible.app.R
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -67,8 +69,12 @@ object AudioEngine {
 
     /** Папка кэша приложения: длинная музыка сохраняется на диск и при следующих запусках стартует мгновенно. */
     fun init(context: android.content.Context) {
+        appCtx = context.applicationContext
         diskDir = context.applicationContext.cacheDir
     }
+
+    @Volatile
+    private var appCtx: android.content.Context? = null
 
     private val persistent = setOf("splashsax6", "homeambient")
 
@@ -154,7 +160,6 @@ object AudioEngine {
                 }
                 // остальное — в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
                 Thread.currentThread().priority = Thread.MIN_PRIORITY
-                pcmHomeMusic()
                 // 2) короткие звуки кнопок
                 cached("click") { genClick() }
                 cachedStereo("exit1", 0.70) { genExit() }
@@ -337,14 +342,18 @@ object AudioEngine {
     private const val SPLASH_TAIL_SEC = 2.4
 
     private val homeLock = Any()
-    private var homeTrack: AudioTrack? = null
+    private var homeTrack: AudioTrack? = null          // запасной вариант: синтезированный джаз
+    private var homePlayer: MediaPlayer? = null        // основной: mp3 из res/raw/home_jazz.mp3
     private var homeActive = false
     private var homeGen = 0
 
+    /** Громкость mp3 на главном экране (0..1). Трек мастерингован очень громко, поэтому фон тише. */
+    private const val HOME_MP3_VOLUME = 0.30f
+
     /**
-     * Тихий спокойный расслабляющий джаз главного экрана: бесшовная петля ≈ 27 с (8 тактов),
-     * электропиано, мягкий контрабас, нежная «щётка» и редкая мелодия на виброфоне.
-     * Повторный вызов, пока музыка уже играет, ничего не делает. Громкость нарастает плавно (~2.4 с).
+     * Фоновая музыка главного экрана: mp3 из ресурсов (res/raw/home_jazz.mp3), по кругу, громкость
+     * нарастает плавно (~3 с). Если mp3 по какой-то причине не открылся, играет прежний синтезированный
+     * джаз. Повторный вызов, пока музыка уже играет, ничего не делает.
      */
     fun playHomeMusic() {
         if (!enabled) return
@@ -357,55 +366,131 @@ object AudioEngine {
         }
         if (gen < 0) return
         Thread {
-            var track: AudioTrack? = null
-            try {
-                val samples = pcmHomeMusic()
-                val tr = buildTrack(samples, true)
-                track = tr
-                tr.write(samples, 0, samples.size)
-                tr.setLoopPoints(0, samples.size / 2, -1)
-                tr.setVolume(0f)
-                val ok = synchronized(homeLock) {
-                    if (gen == homeGen) {
-                        homeTrack = tr
-                        true
-                    } else false
-                }
-                if (!ok) {
-                    runCatching { tr.release() }
-                    return@Thread
-                }
-                tr.play()
-                val steps = 80
-                for (s in 1..steps) {
-                    val alive = synchronized(homeLock) { gen == homeGen }
-                    if (!alive) break
-                    val g = (0.5 * (1.0 - cos(PI * s.toDouble() / steps))).toFloat()
-                    runCatching { tr.setVolume(g) }
-                    Thread.sleep(40L)
-                }
-            } catch (_: Exception) {
-                runCatching { track?.release() }
-                synchronized(homeLock) {
-                    if (gen == homeGen) {
-                        homeActive = false
-                        if (homeTrack === track) homeTrack = null
-                    }
-                }
-            }
+            if (!startHomeMp3(gen)) startHomeSynth(gen)
         }.start()
     }
 
-    /** Плавно (≈0.9 с) гасит и освобождает музыку главного экрана. Безопасно вызывать сколько угодно раз. */
+    /** true, если mp3 запущен (или запуск отменён: тогда запасной вариант не нужен). */
+    private fun startHomeMp3(gen: Int): Boolean {
+        var mp: MediaPlayer? = null
+        try {
+            val ctx = appCtx ?: return false
+            val player = MediaPlayer()
+            mp = player
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            ctx.resources.openRawResourceFd(R.raw.home_jazz).use { afd ->
+                player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            player.isLooping = true
+            player.setVolume(0f, 0f)
+            player.prepare()
+            val ok = synchronized(homeLock) {
+                if (gen == homeGen) {
+                    homePlayer = player
+                    true
+                } else false
+            }
+            if (!ok) {
+                runCatching { player.release() }
+                return true
+            }
+            player.start()
+            val steps = 80
+            for (s in 1..steps) {
+                val alive = synchronized(homeLock) { gen == homeGen }
+                if (!alive) break
+                val g = (0.5 * (1.0 - cos(PI * s.toDouble() / steps))).toFloat() * HOME_MP3_VOLUME
+                runCatching { player.setVolume(g, g) }
+                Thread.sleep(40L)
+            }
+            return true
+        } catch (e: Throwable) {
+            android.util.Log.e("AudioEngine", "home mp3 failed, using synth", e)
+            runCatching { mp?.release() }
+            synchronized(homeLock) {
+                if (homePlayer === mp) homePlayer = null
+            }
+            return false
+        }
+    }
+
+    /** Запасной вариант: прежний синтезированный джаз. */
+    private fun startHomeSynth(gen: Int) {
+        var track: AudioTrack? = null
+        try {
+            val samples = pcmHomeMusic()
+            val tr = buildTrack(samples, true)
+            track = tr
+            tr.write(samples, 0, samples.size)
+            tr.setLoopPoints(0, samples.size / 2, -1)
+            tr.setVolume(0f)
+            val ok = synchronized(homeLock) {
+                if (gen == homeGen) {
+                    homeTrack = tr
+                    true
+                } else false
+            }
+            if (!ok) {
+                runCatching { tr.release() }
+                return
+            }
+            tr.play()
+            val steps = 80
+            for (s in 1..steps) {
+                val alive = synchronized(homeLock) { gen == homeGen }
+                if (!alive) break
+                val g = (0.5 * (1.0 - cos(PI * s.toDouble() / steps))).toFloat()
+                runCatching { tr.setVolume(g) }
+                Thread.sleep(40L)
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("AudioEngine", "home synth failed", e)
+            runCatching { track?.release() }
+            synchronized(homeLock) {
+                if (gen == homeGen) {
+                    homeActive = false
+                    if (homeTrack === track) homeTrack = null
+                }
+            }
+        }
+    }
+
+    /** Плавно (≈1.8 с) гасит и освобождает музыку главного экрана. Безопасно вызывать сколько угодно раз. */
     fun stopHomeMusic() {
-        val tr = synchronized(homeLock) {
+        var tr: AudioTrack? = null
+        var mp: MediaPlayer? = null
+        synchronized(homeLock) {
             homeGen++
             homeActive = false
-            val t = homeTrack
+            tr = homeTrack
             homeTrack = null
-            t
+            mp = homePlayer
+            homePlayer = null
         }
-        if (tr != null) fadeAndRelease(tr, 1800L)
+        tr?.let { fadeAndRelease(it, 1800L) }
+        mp?.let { fadeAndReleasePlayer(it, 1800L) }
+    }
+
+    private fun fadeAndReleasePlayer(mp: MediaPlayer, durationMs: Long) {
+        Thread {
+            try {
+                val steps = (durationMs / 30L).toInt().coerceAtLeast(1)
+                for (s in 1..steps) {
+                    val g = (0.5 * (1.0 + cos(PI * s.toDouble() / steps))).toFloat() * HOME_MP3_VOLUME
+                    runCatching { mp.setVolume(g, g) }
+                    Thread.sleep(30L)
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { mp.stop() }
+                runCatching { mp.release() }
+            }
+        }.start()
     }
 
     // ------------------------------------------------------- музыка заставки
