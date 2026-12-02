@@ -9,6 +9,9 @@ import android.location.LocationManager
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationListenerCompat
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -43,7 +46,9 @@ data class WeatherReport(
     val lat: Double,
     val lon: Double,
     /** true — взяты координаты GPS-навигации (они в приоритете над сетевыми и IP). */
-    val fromGps: Boolean
+    val fromGps: Boolean,
+    /** Точность позиции в метрах, если известна. */
+    val accuracyM: Float? = null
 )
 
 enum class SceneKind { Clear, PartlyCloudy, Cloudy, Fog, Rain, Snow, Thunder }
@@ -114,10 +119,13 @@ object WeatherTools {
         val lon: Double
         var approx = false
         var fromGps = false
+        var accuracy: Float? = null
         if (loc != null) {
             lat = loc.latitude
             lon = loc.longitude
-            fromGps = loc.provider == LocationManager.GPS_PROVIDER || loc.provider == FUSED_PROVIDER
+            fromGps = loc.provider == LocationManager.GPS_PROVIDER ||
+                (loc.provider == FUSED_PROVIDER && loc.hasAccuracy() && loc.accuracy <= 100f)
+            accuracy = if (loc.hasAccuracy()) loc.accuracy else null
         } else {
             val ip = ipLocation()
                 ?: throw IllegalStateException(
@@ -132,23 +140,24 @@ object WeatherTools {
                 "Не удалось получить погоду. Проверьте интернет и нажмите «Обновить»."
             )
         val place = fetchPlace(context, lat, lon)
-        WeatherReport(weather, place, approx, lat, lon, fromGps)
+        WeatherReport(weather, place, approx, lat, lon, fromGps, accuracy)
     }
 
     // ---------- местоположение ----------
 
-    /** Допустимый возраст позиции GPS и сетевой позиции. */
-    private const val GPS_MAX_AGE_MS = 30L * 60L * 1000L
-    private const val NET_MAX_AGE_MS = 20L * 60L * 1000L
+    /** Допустимый возраст позиции GPS-экрана и последней известной сетевой позиции. */
+    private const val GPS_MAX_AGE_MS = 10L * 60L * 1000L
+    private const val NET_MAX_AGE_MS = 5L * 60L * 1000L
 
     private const val FUSED_PROVIDER = "fused"
 
     /**
-     * Координаты для погоды. Приоритет у GPS-навигации:
-     *  1) позиция, которую только что получил экран «GPS» (или последняя известная позиция GPS-датчика);
-     *  2) если GPS-позиции нет, но датчик включён, делаем короткое свежее измерение GPS;
-     *  3) только потом сеть (быстро, для города хватает) и устаревшие данные.
-     * Если сетевая позиция отличается от GPS, берётся GPS.
+     * Координаты для погоды. Порядок от самого точного к грубому:
+     *  1) свежая точная позиция, которую получил экран «GPS»;
+     *  2) новое измерение Google Fused (высокая точность при ACCESS_FINE_LOCATION);
+     *  3) новое измерение датчика GPS, затем сети;
+     *  4) последняя известная позиция не старше 5 минут, затем позиция GPS-экрана не старше 30 минут.
+     * Устаревшие позиции (часы назад) больше не используются: раньше из-за них показывался чужой город.
      */
     @SuppressLint("MissingPermission")
     private suspend fun findLocation(context: Context): Location? {
@@ -158,65 +167,63 @@ object WeatherTools {
         ) == PackageManager.PERMISSION_GRANTED
         val now = System.currentTimeMillis()
 
-        // последние известные позиции: отдельно GPS и отдельно всё остальное
-        var gpsKnown: Location? = GpsFixStore.fresh(GPS_MAX_AGE_MS)
-        var netKnown: Location? = null
-        val enabledProviders = try {
+        // 1. свежая точная позиция GPS-экрана
+        GpsFixStore.fresh(GPS_MAX_AGE_MS)?.let { if (it.hasAccuracy() && it.accuracy <= 150f) return it }
+
+        // 2. новое измерение через Fused
+        fusedCurrent(context, fine, 9000L)?.let { return it }
+
+        // 3. датчики напрямую
+        fun enabled(p: String) = try {
+            lm.isProviderEnabled(p)
+        } catch (_: Exception) {
+            false
+        }
+        if (fine && enabled(LocationManager.GPS_PROVIDER)) {
+            freshFix(lm, LocationManager.GPS_PROVIDER, 7000L)?.let { return it }
+        }
+        if (enabled(LocationManager.NETWORK_PROVIDER)) {
+            freshFix(lm, LocationManager.NETWORK_PROVIDER, 5000L)?.let { return it }
+        }
+
+        // 4. последние известные: только недавние
+        var best: Location? = null
+        val providers = try {
             lm.getProviders(true)
         } catch (_: Exception) {
             emptyList<String>()
         }
-        for (p in enabledProviders) {
-            // GPS-датчик при одном лишь приблизительном разрешении бросает исключение: пропускаем его, но не всё остальное
+        for (p in providers) {
             try {
                 val l = lm.getLastKnownLocation(p) ?: continue
-                if (p == LocationManager.GPS_PROVIDER) {
-                    val g = gpsKnown
-                    // позиция из GPS-экрана в приоритете; системная «последняя известная» берётся, только если она новее
-                    // не меньше чем на минуту и не грубее (иначе остаётся то, что видит пользователь на экране GPS)
-                    val usable = now - l.time <= GPS_MAX_AGE_MS && (!l.hasAccuracy() || l.accuracy <= 500f)
-                    if (usable && (g == null || l.time > g.time + 60_000L)) gpsKnown = l
-                } else {
-                    val n = netKnown
-                    if (n == null || l.time > n.time) netKnown = l
+                if (now - l.time <= NET_MAX_AGE_MS && (best == null || l.accuracy < best.accuracy)) best = l
+            } catch (_: Exception) {
+            }
+        }
+        if (best != null) return best
+        return GpsFixStore.fresh(30L * 60L * 1000L)
+    }
+
+    /** Новое измерение через Google Fused Location (с тайм-аутом); null, если не вышло. */
+    @SuppressLint("MissingPermission")
+    private suspend fun fusedCurrent(context: Context, fine: Boolean, timeoutMs: Long): Location? {
+        return try {
+            val client = LocationServices.getFusedLocationProviderClient(context)
+            val cts = CancellationTokenSource()
+            val prio = if (fine) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    cont.invokeOnCancellation { cts.cancel() }
+                    client.getCurrentLocation(prio, cts.token)
+                        .addOnSuccessListener { l -> if (cont.isActive) cont.resume(l) }
+                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
                 }
-            } catch (_: Exception) {
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
-
-        // 1. свежий GPS: он главный. Сеть нужна лишь для сравнения.
-        val gps = gpsKnown
-        if (gps != null) {
-            // Сетевое место может отличаться от GPS (вышки, Wi-Fi, IP). Какая бы ни была разница,
-            // берём GPS-навигацию: она точнее.
-            return gps
-        }
-
-        // 2. GPS-позиции нет: пробуем получить свежую по GPS (если можно), затем по сети
-        val providers = mutableListOf<String>()
-        if (fine) providers.add(LocationManager.GPS_PROVIDER)
-        providers.add(LocationManager.NETWORK_PROVIDER)
-        var freshNet: Location? = null
-        for (p in providers) {
-            val enabled = try {
-                lm.isProviderEnabled(p)
-            } catch (_: Exception) {
-                false
-            }
-            if (!enabled) continue
-            val fix = freshFix(lm, p, 6000L) ?: continue
-            if (p == LocationManager.GPS_PROVIDER) return fix
-            freshNet = fix
-            break
-        }
-        if (freshNet != null) return freshNet
-
-        // 3. сеть, найденная ранее, затем устаревшая позиция (не старше 12 часов)
-        val net = netKnown
-        if (net != null && now - net.time <= NET_MAX_AGE_MS) return net
-        val stale = listOfNotNull(net, GpsFixStore.fresh(12L * 60L * 60L * 1000L)).maxByOrNull { it.time }
-        if (stale != null && now - stale.time < 12L * 60L * 60L * 1000L) return stale
-        return null
     }
 
     @SuppressLint("MissingPermission")

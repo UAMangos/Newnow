@@ -3,7 +3,6 @@ package com.invisible.app.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.util.Log
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -26,8 +25,6 @@ import kotlin.random.Random
  *  - у каждого звука плавные атака и затухание, на конце буфера косинусный fade-out (без щелчков).
  */
 object AudioEngine {
-
-    private const val TAG = "SEEALL_AUDIO"
 
     private const val SR = 44100
 
@@ -71,15 +68,9 @@ object AudioEngine {
     /** Папка кэша приложения: длинная музыка сохраняется на диск и при следующих запусках стартует мгновенно. */
     fun init(context: android.content.Context) {
         diskDir = context.applicationContext.cacheDir
-        // удаляем кэш устаревших версий музыки (старые имена), чтобы не занимал место
-        try {
-            diskDir?.listFiles { f -> f.name.startsWith("snd_") && f.name.removePrefix("snd_").removeSuffix(".pcm").removeSuffix(".tmp") !in persistent }
-                ?.forEach { it.delete() }
-        } catch (_: Throwable) {
-        }
     }
 
-    private val persistent = setOf("splashsax5", "homeambient")
+    private val persistent = setOf("splashgroove4", "homeambient")
 
     private fun readDisk(name: String): ShortArray? {
         val d = diskDir ?: return null
@@ -90,7 +81,7 @@ object AudioEngine {
                 val sb = java.nio.ByteBuffer.wrap(f.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                 ShortArray(sb.remaining()).also { sb.get(it) }
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -104,7 +95,7 @@ object AudioEngine {
             val tmp = java.io.File(d, "snd_$name.tmp")
             tmp.writeBytes(bb.array())
             tmp.renameTo(java.io.File(d, "snd_$name.pcm"))
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
         }
     }
 
@@ -149,21 +140,20 @@ object AudioEngine {
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
     private fun pcmJoke() = cached("joke", 0.45 * WIDGET_GAIN) { genJokeButton() }
     private fun pcmHomeMusic() = cachedStereo("homeambient", HOME_MUSIC_LEVEL) { genHomeAmbient() }
-    private fun pcmSplashMusic() = cachedStereo("splashsax5", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
+    private fun pcmSplashMusic() = cachedStereo("splashsax6", SPLASH_MUSIC_LEVEL) { genSplashGroove() }
 
     /** Заранее создаёт звуки в фоне, чтобы первое нажатие не тормозило. */
     fun warmUp() {
         Thread {
             try {
                 // 1) музыка заставки нужна первой: считаем с обычным приоритетом, чтобы она стартовала без опоздания
-                val t0 = System.currentTimeMillis()
                 pcmSplashMusic()
-                Log.i(TAG, "музыка заставки готова за ${System.currentTimeMillis() - t0} мс")
                 // остальное — в фоне с минимальным приоритетом, чтобы не мешать анимации заставки
                 Thread.currentThread().priority = Thread.MIN_PRIORITY
                 pcmHomeMusic()
                 // 2) короткие звуки кнопок
                 cached("click") { genClick() }
+                cachedStereo("exit1", 0.70) { genExit() }
                 cached("back") { genBack() }
                 cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() }
                 cached("hoho") { genHoHo() }
@@ -182,15 +172,18 @@ object AudioEngine {
                 pcmGps2()
                 pcmSotaRx()
                 pcmJoke()
-            } catch (e: Throwable) {
-                // OutOfMemoryError тоже не должен ронять фоновый поток молча
-                Log.e(TAG, "warmUp: ошибка синтеза", e)
+            } catch (_: Exception) {
             }
         }.start()
     }
 
     fun click() {
         if (enabled) playLazy { cached("click") { genClick() } }
+    }
+
+    /** Выход из приложения: «выключение неона» — нисходящее глиссандо, низкий удар и мягкий затухающий аккорд (~2.2 с). */
+    fun playExit() {
+        if (enabled) playLazy(stereo = true) { cachedStereo("exit1", 0.70) { genExit() } }
     }
 
     fun back() {
@@ -387,7 +380,7 @@ object AudioEngine {
                     runCatching { tr.setVolume(g) }
                     Thread.sleep(40L)
                 }
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 runCatching { track?.release() }
                 synchronized(homeLock) {
                     if (gen == homeGen) {
@@ -437,9 +430,7 @@ object AudioEngine {
             var track: AudioTrack? = null
             try {
                 Thread.currentThread().priority = Thread.MAX_PRIORITY
-                Log.i(TAG, "заставка: ждём музыку")
                 val samples = pcmSplashMusic()
-                Log.i(TAG, "заставка: звук готов, ${samples.size} отсчётов, запускаем")
                 val tr = buildTrack(samples, true)
                 track = tr
                 tr.write(samples, 0, samples.size)
@@ -464,9 +455,7 @@ object AudioEngine {
                     runCatching { tr.setVolume(g) }
                     Thread.sleep(40L)
                 }
-            } catch (e: Throwable) {
-                Log.e(TAG, "заставка: музыка не запущена", e)
-                // в т.ч. OutOfMemoryError при синтезе: состояние сбрасываем, иначе музыка больше не запустится
+            } catch (_: Exception) {
                 runCatching { track?.release() }
                 synchronized(splashLock) {
                     if (gen == splashGen) {
@@ -754,6 +743,37 @@ object AudioEngine {
         val r = reverb(buf, 0.45, 0.9, 0.78)
         lowpass(r, 5200.0)
         return r
+    }
+
+    private fun genExit(): Pair<DoubleArray, DoubleArray> {
+        val n = (2.4 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        // нисходящий «power down»: экспоненциальное глиссандо 1500 → 70 Гц за 1.5 с
+        var ph = 0.0
+        var ph2 = 0.0
+        val sweepN = (1.5 * SR).toInt()
+        for (i in 0 until minOf(sweepN, n)) {
+            val x = i / sweepN.toDouble()
+            val f = 1500.0 * Math.pow(70.0 / 1500.0, x)
+            ph += TWO_PI * f / SR
+            ph2 += TWO_PI * f * 1.004 / SR
+            val env = Math.sin(Math.PI * minOf(1.0, x * 6.0) / 2.0) * (1.0 - x) * (1.0 - x)
+            l[i] += Math.sin(ph) * 0.30 * env
+            r[i] += Math.sin(ph2) * 0.30 * env
+        }
+        // низкий удар в момент схлопывания
+        placed(l, r, 1.25, 1.0, 0.5) { addKick(it, 0.0, 0.8) }
+        // тихий убывающий аккорд
+        val ch = doubleArrayOf(293.66, 220.00, 174.61, 146.83)
+        for (k in ch.indices) {
+            placedVelvet(l, r, 0.05 + 0.18 * k, 0.3 + 0.13 * k, ch[k], 1.6, 0.12, 0.03, 0.55)
+        }
+        val lr = reverb(l, 0.45, 1.1, 0.80)
+        val rr = reverb(r, 0.45, 1.3, 0.80)
+        finishSoft(lr, 60.0, 2400.0, 2, 0.60)
+        finishSoft(rr, 60.0, 2400.0, 2, 0.60)
+        return Pair(lr, rr)
     }
 
     /** Кнопка «Назад»: мягкий нисходящий аккорд (C5 A4 F4 C4, арпеджио сверху вниз). */
@@ -1198,7 +1218,6 @@ object AudioEngine {
         val s = (startSec * SR).toInt()
         for (i in 0 until n) {
             val idx = s + i
-            if (idx < 0) continue
             if (idx >= l.size || idx >= r.size) break
             l[idx] += tmp[i] * gl
             r[idx] += tmp[i] * gr
@@ -1256,7 +1275,6 @@ object AudioEngine {
         val n = (durSec * SR).toInt()
         for (i in 0 until n) {
             val idx = start + i
-            if (idx < 0) continue   // ноты с началом до нуля (напр. t0 - 0.2 на 1-м такте) не должны ронять синтез
             if (idx >= out.size) break
             val t = i.toDouble() / SR
             val env = sin(PI * i.toDouble() / n).let { it * it }
@@ -1447,49 +1465,63 @@ object AudioEngine {
         placed(l, r, 0.00, 14.6, 0.50) { addSwell(it, 0.0, 14.6, 196.00, 0.14) }   // G3
         placed(l, r, 0.00, 14.2, 0.50) { addSwell(it, 0.0, 14.2, 293.66, 0.10) }   // D4
         placed(l, r, 5.00, 7.00, 0.50) { addSwell(it, 0.0, 7.00, 246.94, 0.07) }   // B3 в вихре
-        // 0–2 с: пробуждение главного спутника и два взлёта
-        placedGlide(l, r, 0.00, 0.15, 196.00, 392.00, 1.7, 0.28, 0.50, 0.80)
+        // 0–2 с: четыре спутника по очереди появляются на своих орбитах (вспышка и взлёт тона)
+        placedGlide(l, r, 0.00, 0.50, 196.00, 392.00, 1.7, 0.20, 0.50, 0.80)
         for (k in pent.indices) {
-            placedVelvet(l, r, 0.10 + 0.22 * k, 0.08 + 0.16 * k, pent[k], 0.9, 0.09, 0.03, 0.50)
+            placedVelvet(l, r, 0.10 + 0.22 * k, 0.08 + 0.16 * k, pent[k], 0.9, 0.08, 0.03, 0.50)
         }
-        placedGlide(l, r, 0.80, 0.30, 246.94, 493.88, 1.8, 0.14, 0.50, 0.90)
-        placedGlide(l, r, 1.40, 0.70, 293.66, 587.33, 1.8, 0.12, 0.50, 0.90)
-        // 2–5 с: вальс (бас на раз, два мягких аккорда-«пощёлкивания»)
+        val appear = doubleArrayOf(0.15, 0.55, 0.95, 1.35)
+        val appearF = doubleArrayOf(246.94, 293.66, 349.23, 392.00)
+        for (k in appear.indices) {
+            placedGlide(l, r, appear[k], 0.20 + 0.20 * k, appearF[k], appearF[k] * 2.0, 1.5, 0.12, 0.14, 0.90)
+        }
+        // 2–3.6 с: пятёрка плывёт по своим орбитам, вальс
         for (bar in 0 until 2) {
-            val t0 = 2.0 + 1.5 * bar
-            placedVelvet(l, r, t0, 0.50, if (bar == 0) 196.00 else 220.00, 1.1, 0.16, 0.03, 0.70)
-            for (b in 1..2) {
-                val pan = if (b == 1) 0.30 else 0.70
-                placedVelvet(l, r, t0 + 0.5 * b, pan, 440.00, 0.7, 0.08, 0.03, 0.40)
-                placedVelvet(l, r, t0 + 0.5 * b, 1.0 - pan, 587.33, 0.7, 0.07, 0.03, 0.40)
+            val t0 = 2.0 + 0.8 * bar
+            placedVelvet(l, r, t0, 0.50, if (bar == 0) 196.00 else 220.00, 1.1, 0.14, 0.03, 0.70)
+            for (b2 in 1..2) {
+                val pan = if (b2 == 1) 0.30 else 0.70
+                placedVelvet(l, r, t0 + 0.27 * b2, pan, 440.00, 0.7, 0.07, 0.03, 0.40)
+                placedVelvet(l, r, t0 + 0.27 * b2, 1.0 - pan, 587.33, 0.7, 0.06, 0.03, 0.40)
             }
         }
-        for (k in 0 until 6) {
-            placedVelvet(l, r, 2.05 + 0.5 * k, 0.15 + 0.14 * k, pent[(k * 2) % pent.size], 0.8, 0.07, 0.03, 0.45)
-        }
-        // 5–11 с: вихрь — быстрые арпеджио, панорама ходит из стороны в сторону
-        val steps = 48
+        // 3.6–6 с: спутники сходятся: быстрые арпеджио по панораме и растущее глиссандо
+        placedGlide(l, r, 3.60, 0.50, 196.00, 880.00, 2.4, 0.10, 0.60, 1.00)
+        val steps = 20
         for (k in 0 until steps) {
-            val t0 = 5.0 + 0.125 * k
+            val t0 = 3.6 + 0.12 * k
             val swell = sin(PI * k / steps)
-            val pan = 0.5 + 0.42 * sin(k * 0.55)
-            val note = pent[(k * 3 + (k / 6)) % pent.size]
+            val pan = 0.5 + 0.42 * sin(k * 0.65)
+            val note = pent[(k * 3 + (k / 5)) % pent.size]
             placedPluck(l, r, t0, pan, note, 0.55, 0.05 + 0.07 * swell, 5.0, 0.12)
         }
-        for (e in 0 until 8) {
-            val pan = if (e % 2 == 0) 0.2 else 0.8
-            placedVelvet(l, r, 5.40 + 0.75 * e, pan, 587.33, 1.0, 0.10, 0.04, 0.55)
+        // 6 с: слияние: широкий аккорд и низкий «бум»
+        val merge = doubleArrayOf(196.00, 293.66, 392.00, 587.33)
+        for (k in merge.indices) {
+            placedVelvet(l, r, 6.00 + 0.03 * k, 0.5, merge[k], 2.2, 0.14, 0.08, 0.90)
         }
-        placedGlide(l, r, 6.00, 0.25, 293.66, 587.33, 2.0, 0.10, 0.60, 1.00)
-        placedGlide(l, r, 8.00, 0.75, 440.00, 880.00, 2.0, 0.08, 0.60, 1.00)
-        // 11–13.5 с: схождение — каскад вниз, затем собирающий аккорд
+        placedGlide(l, r, 6.00, 0.50, 130.81, 65.41, 1.2, 0.16, 0.30, 0.80)
+        // 7–9 с: зарядка: нарастающий тон и пульсирующие ноты
+        placedGlide(l, r, 7.00, 0.50, 220.00, 1320.00, 2.0, 0.09, 0.60, 1.00)
+        for (k in 0 until 8) {
+            placedPluck(l, r, 7.00 + 0.25 * k, 0.5 + 0.3 * sin(k * 1.3), pent[k % pent.size], 0.5, 0.05 + 0.01 * k, 5.0, 0.10)
+        }
+        // 9 с: выстрел лазера (быстрое падение тона), 9.65 — попадание, 10.15 — флаг (колокольчики)
+        placedGlide(l, r, 9.00, 0.50, 1760.00, 330.00, 0.8, 0.10, 0.10, 0.50)
+        placedVelvet(l, r, 9.65, 0.5, 98.00, 1.4, 0.18, 0.03, 0.90)
+        placedVelvet(l, r, 9.65, 0.5, 196.00, 1.4, 0.10, 0.03, 0.90)
+        val bells = doubleArrayOf(659.25, 880.00, 1046.50, 1318.50)
+        for (k in bells.indices) {
+            placedPluck(l, r, 10.15 + 0.12 * k, 0.35 + 0.10 * k, bells[k], 1.6, 0.08, 3.0, 0.05)
+        }
+        // 11.4–13.5 с: спокойный каскад вниз и собирающий аккорд
         val down = doubleArrayOf(880.00, 739.99, 587.33, 440.00, 369.99, 293.66, 246.94, 196.00)
         for (k in down.indices) {
-            placedVelvet(l, r, 11.0 + 0.22 * k, 0.92 - 0.12 * k, down[k], 1.0, 0.09, 0.03, 0.55)
+            placedVelvet(l, r, 11.4 + 0.20 * k, 0.92 - 0.12 * k, down[k], 1.0, 0.08, 0.03, 0.55)
         }
         val gather = doubleArrayOf(196.00, 293.66, 369.99, 440.00)
         for (k in gather.indices) {
-            placedVelvet(l, r, 12.80 + 0.05 * k, 0.5, gather[k], 1.6, 0.12, 0.12, 0.90)
+            placedVelvet(l, r, 12.90 + 0.05 * k, 0.5, gather[k], 1.6, 0.12, 0.12, 0.90)
         }
         // 13.5–15 с: финальный аккорд и глиссандо-«выдох»
         val fin = doubleArrayOf(293.66, 440.00, 587.33, 739.99)
@@ -1870,16 +1902,28 @@ object AudioEngine {
                 placed(dL, dR, t0 + (k + 0.5) * beat + jit(5.0), beat * 0.5, 0.5) {
                     addBass(it, 0.0, f, beat * 0.46, 0.50 * vel(0.06), 6.0)
                 }
+                // бас «на раз» и синкопа: ритм заметнее, чем раньше
+                if (k == 0 || k == 2) {
+                    placed(dL, dR, tk + jit(4.0), beat * 0.45, 0.5) {
+                        addBass(it, 0.0, roots[b] * (if (k == 2) 2.0 else 1.0), beat * 0.40, 0.34 * vel(0.06), 6.0)
+                    }
+                }
+                if (k == 3) {
+                    placed(dL, dR, tk + 0.75 * beat + jit(4.0), beat * 0.25, 0.5) {
+                        addBass(it, 0.0, roots[b] * 1.5, beat * 0.22, 0.26 * vel(0.06), 6.0)
+                    }
+                }
                 // малая на 2 и 4: мягче прежней + отправка в реверберацию
                 if (k == 1 || k == 3) {
-                    placed(dL, dR, tk + jit(4.0), 0.25, 0.46) { addSnare(it, 0.0, 0.28 * vel(0.08), rnd) }
+                    placed(dL, dR, tk + jit(4.0), 0.25, 0.46) { addSnare(it, 0.0, 0.34 * vel(0.08), rnd) }
+                    if (k == 3) placed(dL, dR, tk + 0.75 * beat + jit(4.0), 0.2, 0.52) { addSnare(it, 0.0, 0.10 * vel(0.1), rnd) }
                     placed(wL, wR, tk, 0.25, 0.54) { addSnare(it, 0.0, 0.22, rnd) }
                 }
                 // щёточный хэт: тише и мягче, с живыми отклонениями
-                val hv = (if (k % 2 == 0) 0.12 else 0.085) * vel(0.18)
+                val hv = (if (k % 2 == 0) 0.17 else 0.12) * vel(0.18)
                 placed(dL, dR, tk + 0.5 * beat + jit(6.0), 0.08, if (k % 2 == 0) 0.35 else 0.65) { addHat(it, 0.0, hv, rnd) }
-                placed(dL, dR, tk + 0.25 * beat + jit(6.0), 0.08, 0.45) { addHat(it, 0.0, 0.04 * vel(0.25), rnd) }
-                placed(dL, dR, tk + 0.75 * beat + jit(6.0), 0.08, 0.55) { addHat(it, 0.0, 0.048 * vel(0.25), rnd) }
+                placed(dL, dR, tk + 0.25 * beat + jit(6.0), 0.08, 0.45) { addHat(it, 0.0, 0.065 * vel(0.25), rnd) }
+                placed(dL, dR, tk + 0.75 * beat + jit(6.0), 0.08, 0.55) { addHat(it, 0.0, 0.080 * vel(0.25), rnd) }
                 if (b == bars - 1 && k == 3) {
                     placed(dL, dR, tk + 0.75 * beat, 0.08, 0.60) { addHat(it, 0.0, 0.09, rnd) }
                 }
@@ -1896,7 +1940,8 @@ object AudioEngine {
             }
             // синкопа бочки
             val ghost = if (b % 2 == 0) 1.75 else 2.75
-            if (b != bars - 1) placed(dL, dR, t0 + ghost * beat, 0.40, 0.5) { addKick(it, 0.0, 0.40) }
+            if (b != bars - 1) placed(dL, dR, t0 + ghost * beat, 0.40, 0.5) { addKick(it, 0.0, 0.50) }
+            if (b != bars - 1 && b % 2 == 1) placed(dL, dR, t0 + 3.5 * beat, 0.40, 0.5) { addKick(it, 0.0, 0.34) }
 
             // электропиано: мягкие аккорды «на свинг» на «и» второй доли и на четвёртой доле
             val ch = epChords[b]
@@ -1911,14 +1956,14 @@ object AudioEngine {
                 }
             }
             // маримба: короткий рифф только в «нечётных» тактах и очень тихо — основную мелодию ведёт саксофон
-            if (b % 2 == 0) {
+            run {
                 val mPos = doubleArrayOf(0.0, 0.75, 1.5, 2.0, 2.75, 3.25, 3.5)
                 val mIdx = intArrayOf(0, 2, 1, 2, 0, 1, 2)
                 for (j in mPos.indices) {
                     val fm = arps[b][mIdx[j]]
                     val pan = if (j % 2 == 0) 0.32 else 0.68
                     val ts = t0 + mPos[j] * beat + jit(5.0)
-                    placedPluck(dL, dR, ts, pan, fm, 0.36, 0.062 * vel(0.15), 7.5, 0.20)
+                    placedPluck(dL, dR, ts, pan, fm, 0.36, (if (b % 2 == 0) 0.062 else 0.044) * vel(0.15), 7.5, 0.20)
                     placedPluck(wL, wR, ts, pan, fm, 0.36, 0.045, 7.5, 0.20)
                 }
             }
@@ -1978,24 +2023,27 @@ object AudioEngine {
         for (nt in phrase) {
             val ts = nt[0] * beat + jit(9.0)
             val dur = nt[2] * beat * 0.94
-            addSax(sax, ts, midiHz(nt[1].toInt()), dur, 0.19 * vel(0.07), nt[3], nt[4], rnd)
+            addSax(sax, ts, midiHz(nt[1].toInt()), dur, 0.125 * vel(0.07), nt[3], nt[4], rnd)
         }
         // саксофон: сухой сигнал чуть правее центра, эхо пунктирной восьмой «пинг-понг», отправка в реверберацию
         val d1 = (beat * 0.75 * SR).toInt()
+        // «Haas»: короткая задержка правого канала расширяет звук; мало сухого сигнала, много воздуха
+        val haas = (0.017 * SR).toInt()
         for (i in 0 until total) {
             val x = sax[i]
             if (x == 0.0) continue
-            dL[i] += x * 0.77
-            dR[i] += x * 0.64
-            wL[i] += x * 0.34
-            wR[i] += x * 0.34
-            if (i + d1 < total) wR[i + d1] += x * 0.20
-            if (i + 2 * d1 < total) wL[i + 2 * d1] += x * 0.11
+            dL[i] += x * 0.46
+            if (i + haas < total) dR[i + haas] += x * 0.40
+            wL[i] += x * 0.62
+            wR[i] += x * 0.62
+            if (i + d1 < total) wR[i + d1] += x * 0.34
+            if (i + 2 * d1 < total) wL[i + 2 * d1] += x * 0.22
+            if (i + 3 * d1 < total) wR[i + 3 * d1] += x * 0.12
         }
 
         // объём: воздушная часть через две разные реверберации (чуть просторнее прежнего)
-        val rL = reverb(wL, 0.90, 1.05, 0.82)
-        val rR = reverb(wR, 0.90, 1.19, 0.82)
+        val rL = reverb(wL, 0.95, 1.30, 0.85)
+        val rR = reverb(wR, 0.95, 1.46, 0.85)
         val outL = DoubleArray(loopN)
         val outR = DoubleArray(loopN)
         for (i in 0 until total) {

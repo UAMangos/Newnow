@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Address
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
@@ -373,6 +375,19 @@ private fun WeatherContent() {
     var place by remember { mutableStateOf<PlaceUi?>(null) }
     var joke by remember { mutableStateOf("") }
 
+    // точное разрешение запрашиваем отдельно: при одном «приблизительном» погода брала грубую (часто чужую) позицию.
+    // Пока окно разрешения открыто, загрузка ждёт, потом идёт уже с лучшим доступом.
+    var fineSettled by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val fineLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { fineSettled = true }
+    LaunchedEffect(Unit) {
+        if (!fineSettled) fineLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
 
     val cycle = rememberInfiniteTransition(label = "weatherCycle")
     val phase by cycle.animateFloat(
@@ -384,7 +399,8 @@ private fun WeatherContent() {
 
     // автообновление: сразу при открытии экрана, затем каждые 10 минут.
     // Если не вышло, тихо пробуем снова через 20 секунд (прежние данные остаются на экране).
-    LaunchedEffect(Unit) {
+    LaunchedEffect(fineSettled) {
+        if (!fineSettled) return@LaunchedEffect
         while (true) {
             val hadData = state is WState.Ready
             if (!hadData) state = WState.Loading
@@ -512,6 +528,11 @@ private fun WeatherContent() {
                                             .copy(letterSpacing = 0.5.sp)
                                     )
                                 }
+                                Text(
+                                    text = coordLine(report),
+                                    style = clearStyle(12, FontWeight.Normal, Color.White.copy(alpha = 0.55f), CondFont)
+                                        .copy(letterSpacing = 0.4.sp)
+                                )
                             }
                         }
                     }
@@ -537,6 +558,18 @@ private fun WeatherContent() {
             }
         }
     }
+}
+
+/** Координаты, по которым получена погода: 50.4501° N, 30.5234° E · GPS ±8 м. */
+private fun coordLine(r: WeatherReport): String {
+    val lat = String.format(Locale.US, "%.4f° %s", kotlin.math.abs(r.lat), if (r.lat >= 0) "N" else "S")
+    val lon = String.format(Locale.US, "%.4f° %s", kotlin.math.abs(r.lon), if (r.lon >= 0) "E" else "W")
+    val src = when {
+        r.approximate -> "примерно, по IP"
+        r.fromGps -> "GPS" + (r.accuracyM?.let { " ±${it.toInt()} м" } ?: "")
+        else -> "по сети" + (r.accuracyM?.let { " ±${it.toInt()} м" } ?: "")
+    }
+    return "$lat, $lon · $src"
 }
 
 private fun clearStyle(

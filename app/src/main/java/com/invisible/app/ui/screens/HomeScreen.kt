@@ -74,7 +74,10 @@ import androidx.compose.ui.window.Dialog
 import com.invisible.app.AppLifecycle
 import com.invisible.app.IdleClock
 import com.invisible.app.data.datastore.SettingsRepository
+import com.invisible.app.ui.components.ExitOverlay
 import com.invisible.app.ui.components.NeonButton
+import com.invisible.app.ui.components.NeonExitButton
+import com.invisible.app.ui.components.findActivity
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.components.NeonBackground
 import com.invisible.app.ui.components.NeonCanvas
@@ -95,6 +98,7 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
     var showSettings by remember { mutableStateOf(false) }
+    var exiting by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
     // Дизайн кнопок хранится в настройках: "3d" (по умолчанию) или "neon"
@@ -204,18 +208,32 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                 }
             }
 
-            // подпись автора внизу: переливается, по нажатию «Хо-Хо» и окно письма
-            Box(
+            // внизу: слева неоновая кнопка «ВЫХОД», справа подпись автора (переливается, по нажатию «Хо-Хо» и окно письма)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
-                contentAlignment = Alignment.CenterEnd
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                NeonExitButton {
+                    if (!exiting) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        AudioEngine.stopHomeMusic()
+                        exiting = true
+                    }
+                }
                 CopyrightFooter(phaseState) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     AudioEngine.hoHo()
                     onNavigate("mail")
                 }
+            }
+        }
+
+        if (exiting) {
+            ExitOverlay {
+                context.findActivity()?.finishAffinity()
             }
         }
 
