@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,7 @@ fun Neon3DButton(
     cornerRadius: Dp = 14.dp,
     horizontalPadding: Dp = 14.dp,
     verticalPadding: Dp = 9.dp,
+    fillWidth: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
@@ -74,6 +76,7 @@ fun Neon3DButton(
         // выпуклая грань
         Box(
             modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                 .offset(y = depth * press)
                 .shadow(
                     elevation = 10.dp * (1f - 0.7f * press),

@@ -41,7 +41,6 @@ import com.invisible.app.data.datastore.Screensavers
 import com.invisible.app.data.datastore.SettingsRepository
 import com.invisible.app.ui.components.HintText
 import com.invisible.app.ui.components.Neon3DButton
-import com.invisible.app.ui.components.Neon3DTextButton
 import com.invisible.app.ui.components.NeonButton
 import com.invisible.app.ui.components.NeonCard
 import com.invisible.app.ui.components.ScreenScaffold
@@ -53,7 +52,7 @@ import com.invisible.app.ui.theme.NeonGreen
 import kotlinx.coroutines.launch
 
 /**
- * Экран «Настройки»: главная страница с кнопкой «Заставка» и звуком. Всё, что относится к заставке
+ * Экран «Настройки»: главная страница с кнопкой «Заставка» (кнопка звука теперь на главном экране под «Настройки»). Всё, что относится к заставке
  * (список заставок и пульс под музыку), живёт на странице «Заставка». Сюда будут добавляться другие пункты.
  */
 @Composable
@@ -66,11 +65,23 @@ fun SettingsScreen(onBack: () -> Unit) {
         ScreensaverPage(onBack = { page = 0 })
     } else {
         ScreenScaffold(title = "Настройки", onBack = onBack, accent = NeonCyan) {
-            NeonButton(text = "Заставка", color = NeonCyan) {
-                AudioEngine.click()
-                page = 1
+            Neon3DButton(
+                color = NeonCyan,
+                onClick = {
+                    AudioEngine.click()
+                    page = 1
+                },
+                modifier = Modifier.fillMaxWidth(),
+                depth = 7.dp,
+                cornerRadius = 16.dp,
+                verticalPadding = 14.dp,
+                fillWidth = true
+            ) {
+                Text(
+                    text = "Заставка",
+                    style = BodyStyle.copy(color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                )
             }
-            SoundCard()
         }
     }
 }
@@ -220,47 +231,6 @@ private fun PulseCard() {
                     launcher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
-        }
-    }
-}
-
-/** Раздел «Звук»: общий выключатель звука (раньше был на главном экране) и музыка экрана запуска. */
-@Composable
-private fun SoundCard() {
-    var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
-
-    SectionTitle("Звук")
-    NeonCard(color = NeonCyan) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = "Звук приложения",
-                    style = BodyStyle.copy(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                )
-                Text(
-                    text = "включает и выключает всю музыку и звуки кнопок",
-                    style = CaptionStyle.copy(fontSize = 13.sp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Neon3DTextButton(
-                text = if (soundOn) "Звук: ВКЛ" else "Звук: ВЫКЛ",
-                color = if (soundOn) NeonGreen else NeonCyan,
-                onClick = {
-                    soundOn = !soundOn
-                    AudioEngine.enabled = soundOn
-                    if (soundOn) {
-                        AudioEngine.click()
-                        // на главном экране музыка вернётся сама при следующем входе; здесь только щелчок
-                    }
-                }
-            )
         }
     }
 }

@@ -130,15 +130,16 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
                 .navigationBarsPadding()
                 .padding(16.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 SettingsButton3D(phaseState) {
                     AudioEngine.click()
                     onNavigate("settings")
                 }
+                SoundButton3D()
             }
 
             BoxWithConstraints(
@@ -210,6 +211,25 @@ private fun SettingsButton3D(phaseState: State<Float>, onClick: () -> Unit) {
         text = "Настройки",
         color = neonColor(phaseState.value + 0.6f),
         onClick = onClick
+    )
+}
+
+/** Объёмная кнопка «Звук: ВКЛ / ВЫКЛ» под кнопкой «Настройки»: включает и выключает всю музыку и звуки кнопок. */
+@Composable
+private fun SoundButton3D() {
+    var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
+    Neon3DTextButton(
+        text = if (soundOn) "Звук: ВКЛ" else "Звук: ВЫКЛ",
+        color = if (soundOn) NeonGreen else NeonCyan,
+        onClick = {
+            soundOn = !soundOn
+            AudioEngine.enabled = soundOn
+            if (soundOn) {
+                AudioEngine.click()
+                // мы на главном экране: тихий джаз возвращается сразу
+                AudioEngine.playHomeMusic()
+            }
+        }
     )
 }
 
