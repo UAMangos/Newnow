@@ -1,5 +1,7 @@
 package com.invisible.app.ui.components
 
+import androidx.compose.ui.graphics.nativeCanvas
+
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
