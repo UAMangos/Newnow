@@ -23,10 +23,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import com.invisible.app.audio.AudioEngine
+import com.invisible.app.audio.MusicPulse
 import com.invisible.app.data.datastore.Screensavers
 import com.invisible.app.data.datastore.SettingsRepository
+import com.invisible.app.ui.components.PulseDriver
 import com.invisible.app.ui.navigation.AppNavGraph
 import com.invisible.app.ui.screens.EffectScreensaver
 import com.invisible.app.ui.screens.SplashScreen
@@ -139,6 +142,8 @@ fun AppRoot() {
     val enabledFlow = remember { SettingsRepository.enabledScreensavers(context) }
     val enabledIds by enabledFlow.collectAsState(initial = listOf(Screensavers.PLASMA))
     var saverId by remember { mutableStateOf(Screensavers.PLASMA) }
+    val pulseFlow = remember { SettingsRepository.isPulseEnabled(context) }
+    val pulseOn by pulseFlow.collectAsState(initial = true)
 
     // плавный переход заставки в приложение
     Crossfade(targetState = stage, animationSpec = tween(900), label = "stage") { s ->
@@ -174,8 +179,24 @@ fun AppRoot() {
                         SplashScreen(idle = true, onFinished = leaveSaver)
                     }
                 } else {
+                    // пульс: у плазменного шара свой ритм, у разбитого экрана пульса нет по замыслу
+                    val pulseActive = idle && pulseOn && saverId != Screensavers.CRACK
+                    PulseDriver(active = pulseActive)
                     Box(Modifier.fillMaxSize()) {
-                        AppContent()
+                        // главный экран под заставкой тоже слегка пульсирует в такт музыке
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (pulseActive) {
+                                        val k = 1f + 0.02f * MusicPulse.pulse.floatValue
+                                        scaleX = k
+                                        scaleY = k
+                                    }
+                                }
+                        ) {
+                            AppContent()
+                        }
                         if (idle) EffectScreensaver(id = saverId, onExit = leaveSaver)
                     }
                 }

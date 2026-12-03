@@ -460,6 +460,11 @@ object AudioEngine {
         }
     }
 
+    /** Номер аудиосессии играющей музыки главного экрана (нужен анализатору ритма) или null, если музыка не играет. */
+    fun homeSessionId(): Int? = synchronized(homeLock) {
+        runCatching { homePlayer?.audioSessionId ?: homeTrack?.audioSessionId }.getOrNull()
+    }
+
     /** Плавно (≈1.8 с) гасит и освобождает музыку главного экрана. Безопасно вызывать сколько угодно раз. */
     fun stopHomeMusic() {
         var tr: AudioTrack? = null

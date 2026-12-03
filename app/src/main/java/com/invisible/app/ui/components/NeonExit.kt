@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.invisible.app.audio.AudioEngine
+import com.invisible.app.audio.MusicPulse
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonMagenta
 import com.invisible.app.ui.theme.NeonRed
@@ -219,7 +221,13 @@ internal fun ExitCanvas(
             .fillMaxSize()
             .pointerInput(Unit) { detectTapGestures(onTap = { onTap?.invoke() }) }
     ) {
-        this.render(progress.value)
+        if (loop) {
+            // заставка: весь эффект слегка «дышит» от центра в такт музыке
+            val k = 1f + 0.04f * MusicPulse.pulse.floatValue
+            withTransform({ scale(k, k) }) { this.render(progress.value) }
+        } else {
+            this.render(progress.value)
+        }
     }
 }
 

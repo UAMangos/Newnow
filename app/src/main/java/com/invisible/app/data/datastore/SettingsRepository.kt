@@ -46,6 +46,16 @@ object SettingsRepository {
         context.applicationContext.invisibleDataStore.edit { prefs -> prefs[key] = enabled }
     }
 
+    private val PULSE_ENABLED = booleanPreferencesKey("saver_pulse")
+
+    /** Пульсируют ли заставки в такт музыке (по умолчанию да). */
+    fun isPulseEnabled(context: Context): Flow<Boolean> =
+        context.applicationContext.invisibleDataStore.data.map { prefs -> prefs[PULSE_ENABLED] ?: true }
+
+    suspend fun setPulseEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext.invisibleDataStore.edit { prefs -> prefs[PULSE_ENABLED] = enabled }
+    }
+
     suspend fun getOpenCellIdKey(context: Context): String? =
         context.applicationContext.invisibleDataStore.data.first()[OPENCELLID_API_KEY]
 
