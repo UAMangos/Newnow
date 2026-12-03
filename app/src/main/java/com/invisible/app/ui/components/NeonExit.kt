@@ -168,7 +168,7 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
 /** Анимация выхода по кнопке «ВЫХОД» (≈2.4 с). */
 @Composable
 fun ExitOverlay(onDone: () -> Unit) {
-    ExitOverlayVortex(onDone)
+    ExitOverlayParticles(onDone)
 }
 
 /**
