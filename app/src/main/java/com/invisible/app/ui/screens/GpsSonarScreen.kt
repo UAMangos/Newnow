@@ -381,7 +381,7 @@ private fun GpsContent() {
         }
         val j1 = launch { lockT.animateTo(1f, tween(1800, easing = FastOutSlowInEasing)) }
         val j2 = launch {
-            delay(600)
+            delay(1500)
             zoomT.animateTo(1f, tween(2600, easing = FastOutSlowInEasing))
         }
         j1.join()
@@ -571,7 +571,7 @@ private fun GpsContent() {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (phase == GpsPhase.START) {
-                        HintText("Лампа на спутнике: зелёная — точность хорошая, голубая — средняя, малиновая — слабая. Спутник можно крутить пальцем.")
+                        HintText("Спутник ждёт на станции и вылетит по кнопке. Лампа на нём: зелёная — точность хорошая, голубая — средняя, малиновая — слабая.")
                     }
                     if (failed) {
                         HintText("Позицию определить не удалось. Выйдите на открытое место и попробуйте ещё раз.")
@@ -645,6 +645,8 @@ private fun SatelliteEarthView(
     val spin = remember { mutableFloatStateOf(0f) }
     val tw = remember { mutableFloatStateOf(0f) }
     val runStart = remember { mutableFloatStateOf(0f) }
+    // 0 — спутник стоит на станции, 1 — вылетел и работает; плавно меняется при вылете и возвращении на базу
+    val away = remember { mutableFloatStateOf(0f) }
 
     val orbitSpeed by animateFloatAsState(
         if (linking && linkMode == 1) 0.20f else 1f / 15f, tween(700), label = "orbitSpeed"
@@ -676,6 +678,10 @@ private fun SatelliteEarthView(
                     tw.floatValue = (tw.floatValue + dt / 2.4f) % 1f
                     // в шоу кольца раскручиваются, потом плавно успокаиваются
                     val ts = clock.floatValue - runStart.floatValue
+                    // вылет со станции в начале; возвращение на базу, когда сигнал закончился (в шоу — за 1.8 с до конца)
+                    val wantAway = linkingNow && !(modeNow == 2 && ts > 23.2f)
+                    away.floatValue = if (wantAway) min(1f, away.floatValue + dt / 2.0f)
+                    else max(0f, away.floatValue - dt / 1.7f)
                     val spinRate = if (modeNow == 2 && ts >= 0f) {
                         0.55f + 2.6f * gpsSmooth((ts - 0.2f) / 1.5f) * (1f - gpsSmooth((ts - 21.5f) / 2.5f))
                     } else if (linkingNow) 1.3f else 0.55f
@@ -775,7 +781,8 @@ private fun SatelliteEarthView(
                 stars = stars,
                 geo = geo,
                 sat = style,
-                orbitRate = speedNow
+                orbitRate = speedNow,
+                away = away.floatValue
             )
         }
     }
@@ -1506,7 +1513,8 @@ private fun DrawScope.drawSpace(
     stars: List<FloatArray>,
     geo: GpsGeoData?,
     sat: GpsSatStyle,
-    orbitRate: Float
+    orbitRate: Float,
+    away: Float
 ) {
     val u = 1.dp.toPx()
     val w = size.width
@@ -1556,8 +1564,29 @@ private fun DrawScope.drawSpace(
     // единственный спутник: орбита, а в шоу — зависание в точке «огня»
     val satK = 1f - gpsSmooth(zoomT * 3f)
     val showT = if (mode == 2) t else -1f
-    val sat0 = gpsSatAt(orbit, showT)
+    val satO = gpsSatAt(orbit, showT)
     fun screen(v: GpsV3): Offset = Offset(c0.x + v.x * r0, c0.y + v.y * r0)
+
+    // станция в стороне: вращается на месте; спутник стоит у её причала, по кнопке вылетает и потом возвращается
+    val launchF = gpsSmooth(away)
+    val stS = min(w * 0.15f, h * 0.14f)
+    val stC = Offset(w * 0.16f, h * 0.20f)
+    val stTilt = 24f + 3f * sin(clock * 0.35f)
+    val stRad = stTilt * GPS_DEG
+    val dockP = Offset(
+        stC.x - 1.18f * stS * sin(stRad),
+        stC.y + 1.18f * stS * cos(stRad)
+    )
+    val dockV = GpsV3((dockP.x - c0.x) / r0, (dockP.y - c0.y) / r0, 0.3f)
+    val flyBump = 0.45f * sin(PI.toFloat() * launchF)
+    fun flown(v: GpsV3): GpsV3 = GpsV3(
+        dockV.x + (v.x - dockV.x) * launchF,
+        dockV.y + (v.y - dockV.y) * launchF - flyBump,
+        dockV.z + (v.z - dockV.z) * launchF
+    )
+    val sat0 = GpsSat(flown(satO.v), 0.34f + (satO.sc - 0.34f) * launchF)
+
+    drawGpsStation(stC, stS, stTilt, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF))
 
     drawGpsEarth(earth, clock * 3f, glowOn, geo, zoomScale, if (zoomT > 0.02f) countryIso else null, gpsSmooth(zoomT * 2f), tw)
 
@@ -1570,13 +1599,14 @@ private fun DrawScope.drawSpace(
     // в начале шоу спутник делает полный оборот и «собирается»: панели складываются и раскрываются
     val wake = if (mode == 2 && t >= 0f) twoPi * gpsSmooth((t - 0.2f) / 3.0f) else 0f
     val foldK = if (mode == 2 && t >= 0f) 0.6f * gpsSmooth(t / 0.7f) * (1f - gpsSmooth((t - 1.0f) / 2.5f)) else 0f
-    val unfold = (1f - foldK) * (0.97f + 0.03f * sin(clock * 0.8f))
+    val dockFold = 0.6f * (1f - gpsSmooth((launchF - 0.15f) / 0.6f))
+    val unfold = (1f - max(foldK, dockFold)) * (0.97f + 0.03f * sin(clock * 0.8f))
     val chargeK = if (mode == 2 && t >= 0f) gpsSmooth((t - 17.3f) / 1.0f) * (1f - gpsSmooth((t - 19.4f) / 0.5f)) else 0f
     val rig = GpsRig(spP, szS, sat.yaw + wake, sat.pitch, sat.roll, earthDir)
     val emit = rig.feed()
 
-    // орбитальное кольцо: дальняя часть бледнее, ближняя ярче
-    if (satK > 0.05f) {
+    // орбитальное кольцо: дальняя часть бледнее, ближняя ярче (видно, пока спутник вылетел)
+    if (satK > 0.05f && launchF > 0.02f) {
         val n = 90
         var prev: Offset? = null
         for (j in 0..n) {
@@ -1584,7 +1614,7 @@ private fun DrawScope.drawSpace(
             val p = screen(v)
             val pv = prev
             if (pv != null) {
-                val al = 0.20f * satK * (0.35f + 0.65f * (v.z * 0.5f + 0.5f))
+                val al = 0.20f * satK * launchF * (0.35f + 0.65f * (v.z * 0.5f + 0.5f))
                 drawLine(GPS_CYAN.copy(alpha = al * 0.30f), pv, p, 4f * u)
                 drawLine(GPS_CYAN.copy(alpha = al), pv, p, 1.1f * u)
             }
@@ -1593,13 +1623,13 @@ private fun DrawScope.drawSpace(
     }
 
     // переливающийся шлейф за спутником
-    if (satK > 0.05f && szS > 2f) {
+    if (satK > 0.05f && szS > 2f && launchF > 0.05f) {
         val n = 26
         var prevP = spP
         for (k in 1..n) {
             val q = gpsSatAt(orbit - k * 0.045f * orbitRate, if (showT < 0f) showT else showT - k * 0.045f)
-            val p = screen(q.v)
-            val f = 1f - k / (n + 1f)
+            val p = screen(flown(q.v))
+            val f = (1f - k / (n + 1f)) * launchF
             val col = neonColor((clock * 0.045f + k * 0.012f) % 1f)
             drawLine(col.ga(0.30f * f * satK), prevP, p, 8f * u * f, cap = StrokeCap.Round)
             drawLine(Color.White.ga(0.55f * f * satK), prevP, p, 1.5f * u * f, cap = StrokeCap.Round)
@@ -1609,7 +1639,7 @@ private fun DrawScope.drawSpace(
 
     // сигналы
     if (sigOn > 0.01f && satK > 0.05f) {
-        val sg = sigOn * satK
+        val sg = sigOn * satK * gpsSmooth((launchF - 0.7f) / 0.3f)
         if (mode == 1) {
             val g = gpsGroundInfo(c0, r0, sat0.v)
             val ramp = gpsSmooth(t / 0.9f) * sg
@@ -1769,6 +1799,130 @@ private fun DrawScope.drawSpace(
     // спутник поверх всего
     if (satK > 0.05f) {
         drawGpsSatellite3D(rig, clock, tw, accent, unfold, sat.ringPh, sat.lamp, sat.lampRate, glowOn, beat, chargeK)
+    }
+}
+
+// ---------------------------------------------------------------- станция
+
+/**
+ * Футуристическая станция: длинная штанга (сверху сталь, снизу медные секции), три светящихся кольца с бегущими огнями,
+ * тарелка с антенной на верхушке, золотые панели и причал внизу, где стоит спутник. Вращается на месте:
+ * огни и блики бегут по кольцам, ось слегка покачивается. [s] — длина полуоси, [tiltDeg] — наклон оси.
+ */
+private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock: Float, alpha: Float, dockGlow: Float) {
+    if (alpha < 0.02f || s < 6f) return
+    val twoPi = 2f * PI.toFloat()
+    val copper = Color(0xFFB8693A)
+    val copperDk = Color(0xFF5E3320)
+    val copperLt = Color(0xFFE2A56F)
+    val steel = Color(0xFF39445A)
+    val steelLt = Color(0xFF8FA0B8)
+    val blue = Color(0xFF38C8FF)
+    val pink = Color(0xFFFF6BD6)
+    val gold = Color(0xFFD9B27A)
+
+    fun at(lx: Float, ly: Float) = Offset(c.x + lx * s, c.y + ly * s)
+
+    rotate(tiltDeg, pivot = c) {
+        // мягкое сияние вокруг колец
+        val gc = at(0f, -0.15f)
+        drawCircle(
+            Brush.radialGradient(listOf(blue.ga(0.16f * alpha), Color.Transparent), center = gc, radius = s * 1.15f),
+            radius = s * 1.15f, center = gc
+        )
+
+        // золотые панели: пучок длинных полос от верхней части штанги
+        for (i in 0 until 6) {
+            val oy = -0.86f + i * 0.055f
+            val a = at(-0.04f, oy)
+            val b = at(-0.98f, oy - 0.10f - i * 0.012f)
+            drawLine(gold.ga(0.42f * alpha), a, b, 0.030f * s, cap = StrokeCap.Round)
+            val shine = 0.25f + 0.25f * sin(clock * 1.3f + i * 0.9f)
+            drawLine(Color.White.ga(shine * alpha), a, b, 0.008f * s, cap = StrokeCap.Round)
+        }
+
+        // нижняя штанга: сталь, затем медные секции с рёбрами
+        drawLine(steel.ga(alpha), at(0f, 0.04f), at(0f, 0.40f), 0.075f * s)
+        drawLine(copper.ga(alpha), at(0f, 0.40f), at(0f, 0.80f), 0.115f * s)
+        drawLine(copperLt.ga(0.55f * alpha), at(-0.028f, 0.40f), at(-0.028f, 0.80f), 0.018f * s)
+        for (j in 0..5) {
+            val ly = 0.43f + j * 0.07f
+            drawLine(copperDk.ga(alpha), at(-0.07f, ly), at(0.07f, ly), 0.014f * s)
+        }
+        // верхняя штанга до тарелки
+        drawLine(steel.ga(alpha), at(0f, -0.64f), at(0f, 0.04f), 0.055f * s)
+
+        // причал внизу: корпус, огни и лучи-указатели
+        drawLine(steel.ga(alpha), at(0f, 0.80f), at(0f, 0.95f), 0.14f * s, cap = StrokeCap.Round)
+        drawLine(steelLt.ga(0.7f * alpha), at(-0.20f, 0.88f), at(0.20f, 0.88f), 0.012f * s)
+        for (q in -1..1 step 2) {
+            drawCircle(pink.ga(0.9f * alpha), 0.016f * s, at(q * 0.07f, 0.86f))
+            val ls = at(q * 0.21f, 0.87f)
+            val lp = 0.5f + 0.5f * sin(clock * 2.2f + q)
+            drawCircle(blue.ga(0.30f * lp * alpha), 0.05f * s, ls)
+            drawCircle(Color.White.ga(0.85f * alpha), 0.014f * s, ls)
+        }
+        val dg = at(0f, 1.0f)
+        val dr = s * (0.07f + 0.12f * dockGlow)
+        drawCircle(
+            Brush.radialGradient(listOf(Color.White.ga((0.7f + 0.3f * dockGlow) * alpha), blue.ga(0.5f * alpha), Color.Transparent), center = dg, radius = dr),
+            radius = dr, center = dg
+        )
+
+        // тарелка и антенна с огнём на конце
+        val dc = at(0f, -0.66f)
+        val drx = 0.22f * s
+        val dry = 0.085f * s
+        drawOval(
+            Brush.radialGradient(listOf(Color(0xFFC3CEDE), Color(0xFF5B6880), Color(0xFF232C3E)), center = dc, radius = drx),
+            topLeft = Offset(dc.x - drx, dc.y - dry), size = Size(drx * 2f, dry * 2f), alpha = alpha
+        )
+        drawOval(
+            steelLt.ga(0.8f * alpha),
+            topLeft = Offset(dc.x - drx, dc.y - dry), size = Size(drx * 2f, dry * 2f), style = Stroke(0.010f * s)
+        )
+        val tip = at(0f, -1.06f)
+        drawLine(steelLt.ga(alpha), at(0f, -0.70f), tip, 0.016f * s)
+        val tp = 0.6f + 0.4f * sin(clock * 3.1f)
+        drawCircle(blue.ga(0.35f * tp * alpha), 0.07f * s, tip)
+        drawCircle(Color.White.ga(0.95f * alpha), 0.020f * s, tip)
+
+        // три кольца: поверх штанги, огни бегут по кругу (станция «вращается»)
+        val rings = arrayOf(floatArrayOf(-0.30f, 0.72f), floatArrayOf(-0.12f, 0.64f), floatArrayOf(0.06f, 0.46f))
+        for (i in rings.indices) {
+            val ry0 = rings[i][0]
+            val rx = rings[i][1] * s
+            val kk = 0.30f + 0.05f * sin(clock * 0.5f + i)
+            val ry = rx * kk
+            val rc = at(0f, ry0)
+            val tl = Offset(rc.x - rx, rc.y - ry)
+            val sz = Size(rx * 2f, ry * 2f)
+            // ступица
+            drawOval(steel.ga(0.9f * alpha), topLeft = Offset(rc.x - 0.16f * s, rc.y - 0.05f * s), size = Size(0.32f * s, 0.10f * s))
+            // тёмный корпус кольца, затем неон
+            drawOval(steel.ga(0.85f * alpha), topLeft = Offset(tl.x, tl.y + 0.03f * s), size = sz, style = Stroke(0.050f * s))
+            drawOval(blue.ga(0.16f * alpha), topLeft = tl, size = sz, style = Stroke(0.080f * s))
+            drawOval(blue.ga(0.75f * alpha), topLeft = tl, size = sz, style = Stroke(0.032f * s))
+            drawOval(Color.White.ga(0.55f * alpha), topLeft = tl, size = sz, style = Stroke(0.010f * s))
+            val dir = if (i % 2 == 0) 1f else -1f
+            val speed = 0.40f + 0.12f * i
+            // бегущий блик по кольцу
+            val sweep = (clock * speed * dir * 57.2958f) % 360f
+            drawArc(
+                color = Color.White.ga(0.85f * alpha), startAngle = sweep, sweepAngle = 48f, useCenter = false,
+                topLeft = tl, size = sz, style = Stroke(0.028f * s, cap = StrokeCap.Round)
+            )
+            // окна-огни: ближняя половина ярче
+            for (k in 0 until 9) {
+                val th = twoPi * k / 9f + clock * speed * dir
+                val front = sin(th) > 0f
+                val a = if (front) 1f else 0.35f
+                val pt = Offset(rc.x + cos(th) * rx, rc.y + sin(th) * ry)
+                val col = if (k % 2 == 0) pink else Color.White
+                drawCircle(col.ga(0.30f * a * alpha), 0.040f * s, pt)
+                drawCircle(col.ga(0.95f * a * alpha), 0.014f * s, pt)
+            }
+        }
     }
 }
 
