@@ -131,9 +131,22 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                NeonChip(
+                    phaseState = phaseState,
+                    shift = 0.6f,
+                    onClick = {
+                        AudioEngine.click()
+                        onNavigate("settings")
+                    }
+                ) {
+                    Text(
+                        text = "Настройки",
+                        style = BodyStyle.copy(color = Color.White, fontSize = 13.sp)
+                    )
+                }
                 NeonChip(
                     phaseState = phaseState,
                     shift = 0.3f,

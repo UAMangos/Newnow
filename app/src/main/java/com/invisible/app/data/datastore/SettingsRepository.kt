@@ -3,6 +3,7 @@ package com.invisible.app.data.datastore
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -23,6 +24,18 @@ object SettingsRepository {
 
     suspend fun setButtonStyle(context: Context, style: String) {
         context.applicationContext.invisibleDataStore.edit { prefs -> prefs[BUTTON_STYLE] = style }
+    }
+
+    /** Включена ли заставка [id]. Пока пользователь ничего не менял, действует значение по умолчанию. */
+    fun isScreensaverEnabled(context: Context, id: String): Flow<Boolean> {
+        val key = booleanPreferencesKey("saver_$id")
+        val default = Screensavers.all.firstOrNull { it.id == id }?.enabledByDefault ?: false
+        return context.applicationContext.invisibleDataStore.data.map { prefs -> prefs[key] ?: default }
+    }
+
+    suspend fun setScreensaverEnabled(context: Context, id: String, enabled: Boolean) {
+        val key = booleanPreferencesKey("saver_$id")
+        context.applicationContext.invisibleDataStore.edit { prefs -> prefs[key] = enabled }
     }
 
     suspend fun getOpenCellIdKey(context: Context): String? =

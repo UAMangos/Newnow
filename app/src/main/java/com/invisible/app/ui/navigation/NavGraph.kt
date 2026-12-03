@@ -15,6 +15,7 @@ import com.invisible.app.ui.screens.DeviceScreen
 import com.invisible.app.ui.screens.GpsSonarScreen
 import com.invisible.app.ui.screens.HomeScreen
 import com.invisible.app.ui.screens.MailScreen
+import com.invisible.app.ui.screens.SettingsScreen
 import com.invisible.app.ui.screens.WeatherScreen
 import com.invisible.app.ui.screens.WifiLanScreen
 import com.invisible.app.ui.screens.WifiRadarScreen
@@ -49,6 +50,7 @@ fun AppNavGraph() {
         composable("gps") { GpsSonarScreen(onBack = { navController.popBackStack() }) }
         composable("cellular") { CellularScreen(onBack = { navController.popBackStack() }) }
         composable("weather") { WeatherScreen(onBack = { navController.popBackStack() }) }
+        composable("settings") { SettingsScreen(onBack = { navController.popBackStack() }) }
         composable("mail") {
             MailScreen(
                 onBack = { navController.popBackStack() },

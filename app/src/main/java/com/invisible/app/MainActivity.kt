@@ -16,13 +16,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.invisible.app.audio.AudioEngine
+import com.invisible.app.data.datastore.Screensavers
+import com.invisible.app.data.datastore.SettingsRepository
 import com.invisible.app.ui.navigation.AppNavGraph
 import com.invisible.app.ui.screens.SplashScreen
 import com.invisible.app.ui.theme.BgVoid
@@ -128,6 +132,11 @@ fun AppRoot() {
     var stage by remember { mutableStateOf(Stage.Splash) }
     var idle by remember { mutableStateOf(false) }
 
+    // заставка по бездействию работает, только пока она включена в «Настройки → Заставка»
+    val context = LocalContext.current
+    val plasmaFlow = remember { SettingsRepository.isScreensaverEnabled(context, Screensavers.PLASMA) }
+    val plasmaOn by plasmaFlow.collectAsState(initial = true)
+
     // плавный переход заставки в приложение
     Crossfade(targetState = stage, animationSpec = tween(900), label = "stage") { s ->
         when (s) {
@@ -138,8 +147,8 @@ fun AppRoot() {
 
             Stage.Main -> {
                 // минута без касаний на главном экране: возвращаем заставку
-                LaunchedEffect(idle) {
-                    if (!idle) {
+                LaunchedEffect(idle, plasmaOn) {
+                    if (!idle && plasmaOn) {
                         while (true) {
                             delay(1000L)
                             if (IdleClock.onHome && IdleClock.idleMs() >= IDLE_TO_SPLASH_MS) {
