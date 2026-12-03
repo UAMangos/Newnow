@@ -1,6 +1,7 @@
 package com.invisible.app.ui.screens
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -51,19 +52,37 @@ import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonGreen
 import kotlinx.coroutines.launch
 
-/** Экран «Настройки»: раздел «Заставка» и тумблер пульса под музыку. */
+/**
+ * Экран «Настройки»: главная страница с кнопкой «Заставка» и звуком. Всё, что относится к заставке
+ * (список заставок и пульс под музыку), живёт на странице «Заставка». Сюда будут добавляться другие пункты.
+ */
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
+    // 0 — главная страница настроек, 1 — страница «Заставка»
+    var page by remember { mutableStateOf(0) }
+    BackHandler(enabled = page != 0) { page = 0 }
+
+    if (page == 1) {
+        ScreensaverPage(onBack = { page = 0 })
+    } else {
+        ScreenScaffold(title = "Настройки", onBack = onBack, accent = NeonCyan) {
+            NeonButton(text = "Заставка", color = NeonCyan) {
+                AudioEngine.click()
+                page = 1
+            }
+            SoundCard()
+        }
+    }
+}
+
+/** Страница «Заставка»: список заставок (тумблер и ▶ у каждой) и пульс под музыку. */
+@Composable
+private fun ScreensaverPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val enabledFlow = remember { SettingsRepository.enabledScreensavers(context) }
     val enabledIds by enabledFlow.collectAsState(initial = listOf(Screensavers.PLASMA))
 
-    ScreenScaffold(title = "Настройки", onBack = onBack, accent = NeonCyan) {
-        SectionTitle("Заставка")
-        HintText(
-            "Заставка включается сама, если долго не касаться экрана. Кнопка ▶ у названия запускает её " +
-                "сразу, чтобы посмотреть. Если выключить все заставки, сама она не появится."
-        )
+    ScreenScaffold(title = "Заставка", onBack = onBack, accent = NeonCyan) {
         NeonCard(color = NeonCyan) {
             Screensavers.all.forEach { info ->
                 ScreensaverRow(info) {
@@ -76,7 +95,6 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
         }
         PulseCard()
-        SoundCard()
     }
 }
 

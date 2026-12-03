@@ -70,6 +70,24 @@ fun Context.findActivity(): Activity? {
     return null
 }
 
+/** Сколько идёт анимация выхода (плюс короткая пауза в конце): всего около 5 секунд. */
+internal const val EXIT_FX_MS = 4750
+
+/**
+ * Полный выход: останавливает звук, убирает задачу из списка недавних и завершает процесс,
+ * чтобы приложение целиком выгрузилось из памяти телефона (фоновых служб у него нет).
+ */
+fun Context.exitAppFully() {
+    try {
+        AudioEngine.silenceMusic()
+    } catch (_: Throwable) {
+    }
+    findActivity()?.finishAndRemoveTask()
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }, 300L)
+}
+
 /**
  * Неоновая кнопка «ВЫХОД»: красно-розовое свечение «дышит», по рамке бежит световой блик,
  * слева значок питания. При нажатии слегка «вдавливается».
@@ -166,7 +184,7 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
 }
 
 /**
- * Анимация выхода по кнопке «ВЫХОД» (10 с). Эффекты чередуются по кругу: неоновые кубики, разбитый экран.
+ * Анимация выхода по кнопке «ВЫХОД» (5 с). Эффекты чередуются по кругу: неоновые кубики, разбитый экран.
  * Номер следующего эффекта запоминается между запусками приложения.
  */
 @Composable
@@ -180,7 +198,7 @@ fun ExitOverlay(onDone: () -> Unit) {
     }
     when (idx) {
         0 -> ExitOverlayCubes(onDone)
-        else -> ExitOverlayCrack(onDone)
+        else -> ExitOverlayCrack(onDone, durationMs = EXIT_FX_MS)
     }
 }
 
@@ -189,7 +207,7 @@ fun ExitOverlay(onDone: () -> Unit) {
  * (нажатия блокируются), затем короткая пауза и [onDone].
  */
 @Composable
-internal fun ExitCanvas(durationMs: Int = 10000, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
+internal fun ExitCanvas(durationMs: Int = EXIT_FX_MS, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         AudioEngine.playExit()

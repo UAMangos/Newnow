@@ -76,6 +76,7 @@ import com.invisible.app.IdleClock
 import com.invisible.app.ui.components.ExitOverlay
 import com.invisible.app.ui.components.NeonButton
 import com.invisible.app.ui.components.NeonExitButton
+import com.invisible.app.ui.components.exitAppFully
 import com.invisible.app.ui.components.findActivity
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.components.Neon3DTextButton
@@ -195,7 +196,7 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
 
         if (exiting) {
             ExitOverlay {
-                context.findActivity()?.finishAffinity()
+                context.exitAppFully()
             }
         }
 
