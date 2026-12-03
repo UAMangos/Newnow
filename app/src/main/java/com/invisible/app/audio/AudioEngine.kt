@@ -161,6 +161,7 @@ object AudioEngine {
     private fun pcmLan2() = cachedStereo("lan2", 0.52 * WIDGET_GAIN) { genLanScan2() }
     private fun pcmGps1() = cachedStereo("gpsx1", 0.55 * WIDGET_GAIN) { genGpsExchange1() }
     private fun pcmGps2() = cachedStereo("gpsx3", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
+    private fun pcmGps10() = cachedStereo("gpsx10", 0.58 * WIDGET_GAIN) { genGpsScan10() }
     private fun pcmSotaRx() = cached("sotarx", 0.42 * WIDGET_GAIN) { genSotaReceive() }
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
     private fun pcmJoke() = cached("joke", 0.45 * WIDGET_GAIN) { genJokeButton() }
@@ -198,6 +199,7 @@ object AudioEngine {
                 pcmLan2()
                 pcmGps1()
                 pcmGps2()
+                pcmGps10()
                 pcmSotaRx()
                 pcmJoke()
             } catch (_: Exception) {
@@ -334,6 +336,11 @@ object AudioEngine {
     /** GPS: «повторить сигнал на землю», ровно 25 секунд (музыка к шоу «триангуляция»: зов, четыре спутника, круги, лазер, флаг). */
     fun playGpsExchange2() {
         if (enabled) playLazy(stereo = true) { pcmGps2() }
+    }
+
+    /** GPS, сценарий 1 («получить Ваши координаты»): один спутник, ровно 10 секунд (другая тональность, чем у сценария 2). */
+    fun playGpsScan1() {
+        if (enabled) playLazy(stereo = true) { pcmGps10() }
     }
 
     /** Получение сигнала SOTA: мягкий округлый радиоимпульс. */
@@ -1671,6 +1678,84 @@ object AudioEngine {
         placedGlide(l, r, 23.70, 0.75, 392.00, 246.94, 1.25, 0.12, 0.40, 0.80)
         val lr = reverb(l, 0.58, 1.4, 0.84)
         val rr = reverb(r, 0.58, 1.7, 0.84)
+        finishSoft(lr, 115.0, 2100.0, 2, 0.60)
+        finishSoft(rr, 115.0, 2100.0, 2, 0.60)
+        return Pair(lr, rr)
+    }
+
+    /**
+     * GPS, сценарий 1, ровно 10.0 с: музыка к сжатому шоу одного спутника (тональность до-мажор, светлее и проще,
+     * чем у сценария 2). 0–1.2 с зов, 0.7–1.7 с взлёт, 1.7–3.8 с луч ощупывает Землю, 3.9–6.8 с растущие круги
+     * (ускоряющийся пульс), 6.8 с круги сошлись, 7.3 с лазер, 7.64 с попадание, 7.78 с флаг (колокольчики),
+     * 8.7–9.5 с спутник возвращается на орбиту, 9.2–10 с финальный аккорд. Всё мягкое, ниже ~2.1 кГц.
+     */
+    private fun genGpsScan10(): Pair<DoubleArray, DoubleArray> {
+        val n = (10.0 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        val pent = doubleArrayOf(261.63, 329.63, 392.00, 523.25, 659.25, 784.00)
+        // подложка
+        placed(l, r, 0.00, 9.7, 0.50) { addSwell(it, 0.0, 9.7, 130.81, 0.13) }   // C3
+        placed(l, r, 0.00, 9.4, 0.50) { addSwell(it, 0.0, 9.4, 196.00, 0.09) }   // G3
+        placed(l, r, 3.80, 4.40, 0.50) { addSwell(it, 0.0, 4.4, 164.81, 0.07) }  // E3, пока растут круги
+        // 0–1.2 с: зов — взлетающий тон и три мягких «пинга»
+        placedGlide(l, r, 0.00, 0.50, 261.63, 523.25, 0.9, 0.17, 0.45, 0.80)
+        val ping = doubleArrayOf(659.25, 783.99, 987.77)
+        for (k in ping.indices) {
+            placedPluck(l, r, 0.15 + 0.25 * k, 0.30 + 0.20 * k, ping[k], 0.9, 0.09, 3.0, 0.06)
+        }
+        // 0.7–1.7 с: взлёт к точке обзора
+        placedVelvet(l, r, 0.72, 0.5, 196.00, 1.2, 0.10, 0.12, 0.70)
+        placedVelvet(l, r, 0.76, 0.5, 261.63, 1.1, 0.08, 0.12, 0.70)
+        // 1.7–3.8 с: луч ощупывает поверхность
+        placedGlide(l, r, 1.70, 0.20, 392.00, 784.00, 2.0, 0.08, 0.60, 1.00)
+        placedGlide(l, r, 2.00, 0.80, 784.00, 392.00, 1.8, 0.06, 0.60, 1.00)
+        // 3.9–6.8 с: пульс растущих кругов — арпеджио, которое всё ускоряется
+        var tp = 3.90
+        var k2 = 0
+        while (tp < 6.75) {
+            val prog = (tp - 3.90) / 2.85
+            val pan = 0.5 + 0.38 * sin(k2 * 0.9)
+            placedPluck(l, r, tp, pan, pent[(k2 * 2 + k2 / 4) % pent.size], 0.40, 0.045 + 0.05 * prog, 5.0, 0.10)
+            tp += 0.20 - 0.144 * prog
+            k2++
+        }
+        // 5.8–6.8 с: «поправка часов» — две расстроенные ноты сходятся в унисон
+        placedGlide(l, r, 5.80, 0.35, 392.00 * 1.06, 392.00, 1.0, 0.06, 0.60, 0.80)
+        placedGlide(l, r, 5.80, 0.65, 392.00 * 0.94, 392.00, 1.0, 0.06, 0.60, 0.80)
+        // 6.8 с: круги сошлись — светлый аккорд и «звоночек» прицела
+        val lock = doubleArrayOf(261.63, 392.00, 523.25, 784.00)
+        for (k in lock.indices) {
+            placedVelvet(l, r, 6.80 + 0.02 * k, 0.5, lock[k], 1.2, 0.12, 0.06, 0.70)
+        }
+        placedPluck(l, r, 6.80, 0.5, 1174.66, 0.9, 0.07, 3.0, 0.05)
+        // 6.9–7.3 с: зарядка, 7.3 с выстрел лазера
+        placedGlide(l, r, 6.90, 0.50, 196.00, 1176.00, 0.45, 0.09, 0.50, 0.60)
+        placedGlide(l, r, 7.30, 0.50, 1568.00, 294.00, 0.35, 0.10, 0.10, 0.50)
+        // 7.64 с: попадание, 7.78 с — флаг (колокольчики)
+        placedVelvet(l, r, 7.64, 0.5, 98.00, 1.2, 0.18, 0.03, 0.90)
+        placedVelvet(l, r, 7.64, 0.5, 196.00, 1.2, 0.10, 0.03, 0.90)
+        val bells = doubleArrayOf(523.25, 659.25, 783.99, 1046.50)
+        for (k in bells.indices) {
+            placedPluck(l, r, 7.78 + 0.08 * k, 0.35 + 0.10 * k, bells[k], 1.2, 0.08, 3.0, 0.05)
+        }
+        // 8.1–9 с: тёплый собирающий аккорд
+        val warm = doubleArrayOf(130.81, 196.00, 261.63, 329.63)
+        for (k in warm.indices) {
+            placedVelvet(l, r, 8.12 + 0.03 * k, 0.5, warm[k], 1.1, 0.11, 0.10, 0.70)
+        }
+        // 8.7–9.6 с: спутник возвращается на орбиту — каскад вниз по панораме
+        val down = doubleArrayOf(784.00, 659.25, 523.25, 392.00, 329.63, 261.63)
+        for (k in down.indices) {
+            placedVelvet(l, r, 8.70 + 0.14 * k, 0.90 - 0.15 * k, down[k], 0.8, 0.07, 0.03, 0.50)
+        }
+        // 9.2–10 с: финальный аккорд
+        val fin = doubleArrayOf(261.63, 392.00, 523.25, 659.25)
+        for (k in fin.indices) {
+            placedVelvet(l, r, 9.20 + 0.03 * k, 0.5, fin[k], 0.8, 0.12 / (1.0 + 0.10 * k), 0.08, 0.50)
+        }
+        val lr = reverb(l, 0.55, 1.2, 0.82)
+        val rr = reverb(r, 0.55, 1.5, 0.82)
         finishSoft(lr, 115.0, 2100.0, 2, 0.60)
         finishSoft(rr, 115.0, 2100.0, 2, 0.60)
         return Pair(lr, rr)
