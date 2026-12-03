@@ -141,7 +141,7 @@ object AudioEngine {
     private fun pcmLan1() = cachedStereo("lan1", 0.50 * WIDGET_GAIN) { genLanScan1() }
     private fun pcmLan2() = cachedStereo("lan2", 0.52 * WIDGET_GAIN) { genLanScan2() }
     private fun pcmGps1() = cachedStereo("gpsx1", 0.55 * WIDGET_GAIN) { genGpsExchange1() }
-    private fun pcmGps2() = cachedStereo("gpsx2", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
+    private fun pcmGps2() = cachedStereo("gpsx3", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
     private fun pcmSotaRx() = cached("sotarx", 0.42 * WIDGET_GAIN) { genSotaReceive() }
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
     private fun pcmJoke() = cached("joke", 0.45 * WIDGET_GAIN) { genJokeButton() }
@@ -312,7 +312,7 @@ object AudioEngine {
         if (enabled) playLazy(stereo = true) { pcmGps1() }
     }
 
-    /** GPS: «повторить сигнал на землю», ровно 15 секунд (музыка к шоу трёх спутников). */
+    /** GPS: «повторить сигнал на землю», ровно 25 секунд (музыка к шоу «триангуляция»: зов, четыре спутника, круги, лазер, флаг). */
     fun playGpsExchange2() {
         if (enabled) playLazy(stereo = true) { pcmGps2() }
     }
@@ -1553,84 +1553,98 @@ object AudioEngine {
     }
 
     /**
-     * GPS, «повторить сигнал на землю», ровно 15.0 с — музыка к мультипликационному шоу трёх спутников:
-     * 0–2 с пробуждение и два взлёта, 2–5 с вальс на три четверти, 5–11 с вихрь быстрых арпеджио
-     * с ползущей панорамой, 11–13.5 с схождение каскадом вниз, 13.5–15 с финальный аккорд.
+     * GPS, «повторить сигнал на землю», ровно 25.0 с — музыка к шоу «триангуляция»:
+     * 0–3.2 с главный спутник зовёт волнами в космос (мягкие «пинги»), 3–6.5 с прилетают четыре помощника
+     * (у каждого восходящий свист), 6.4–7.2 с общий аккорд, 7.2–10 с разлёт по панораме,
+     * 9.6–17 с растут круги (ускоряющийся пульс, две расстроенные ноты сходятся в унисон — «поправка часов»),
+     * 17 с круги сошлись в точку, 18.3 с лазер, 19.1 с попадание, 19.45 с флаг (колокольчики),
+     * 21.6–25 с помощники улетают: нисходящий каскад, финальный аккорд и «выдох».
      * Всё мягкое, ниже ~2.1 кГц, без шума и резких атак.
      */
     private fun genGpsExchange2(): Pair<DoubleArray, DoubleArray> {
-        val n = (15.0 * SR).toInt()
+        val n = (25.0 * SR).toInt()
         val l = DoubleArray(n)
         val r = DoubleArray(n)
         val pent = doubleArrayOf(293.66, 369.99, 440.00, 587.33, 739.99, 880.00)
         // подложка
-        placed(l, r, 0.00, 14.6, 0.50) { addSwell(it, 0.0, 14.6, 196.00, 0.14) }   // G3
-        placed(l, r, 0.00, 14.2, 0.50) { addSwell(it, 0.0, 14.2, 293.66, 0.10) }   // D4
-        placed(l, r, 5.00, 7.00, 0.50) { addSwell(it, 0.0, 7.00, 246.94, 0.07) }   // B3 в вихре
-        // 0–2 с: четыре спутника по очереди появляются на своих орбитах (вспышка и взлёт тона)
-        placedGlide(l, r, 0.00, 0.50, 196.00, 392.00, 1.7, 0.20, 0.50, 0.80)
-        for (k in pent.indices) {
-            placedVelvet(l, r, 0.10 + 0.22 * k, 0.08 + 0.16 * k, pent[k], 0.9, 0.08, 0.03, 0.50)
+        placed(l, r, 0.00, 24.6, 0.50) { addSwell(it, 0.0, 24.6, 196.00, 0.13) }   // G3
+        placed(l, r, 0.00, 24.2, 0.50) { addSwell(it, 0.0, 24.2, 293.66, 0.09) }   // D4
+        placed(l, r, 9.00, 11.00, 0.50) { addSwell(it, 0.0, 11.0, 246.94, 0.07) }  // B3, пока растут круги
+        // 0–3.2 с: зов — взлетающий тон и четыре мягких «пинга» волн, уходящих в космос
+        placedGlide(l, r, 0.00, 0.50, 196.00, 392.00, 1.6, 0.18, 0.50, 0.80)
+        val ping = doubleArrayOf(440.00, 587.33, 739.99, 880.00)
+        for (k in ping.indices) {
+            placedPluck(l, r, 0.35 + 0.60 * k, 0.30 + 0.13 * k, ping[k], 1.8, 0.10, 2.6, 0.06)
         }
-        val appear = doubleArrayOf(0.15, 0.55, 0.95, 1.35)
-        val appearF = doubleArrayOf(246.94, 293.66, 349.23, 392.00)
-        for (k in appear.indices) {
-            placedGlide(l, r, appear[k], 0.20 + 0.20 * k, appearF[k], appearF[k] * 2.0, 1.5, 0.12, 0.14, 0.90)
+        // 3–6.5 с: прилёт четырёх: у каждого восходящий свист и тихая нота
+        val arrive = doubleArrayOf(3.00, 3.45, 3.90, 4.35)
+        val arriveF = doubleArrayOf(246.94, 293.66, 349.23, 392.00)
+        for (k in arrive.indices) {
+            val pan = 0.20 + 0.20 * k
+            placedGlide(l, r, arrive[k], pan, arriveF[k], arriveF[k] * 2.0, 1.7, 0.12, 0.40, 0.90)
+            placedVelvet(l, r, arrive[k] + 1.5, pan, arriveF[k] * 2.0, 1.4, 0.07, 0.10, 0.80)
         }
-        // 2–3.6 с: пятёрка плывёт по своим орбитам, вальс
-        for (bar in 0 until 2) {
-            val t0 = 2.0 + 0.8 * bar
-            placedVelvet(l, r, t0, 0.50, if (bar == 0) 196.00 else 220.00, 1.1, 0.14, 0.03, 0.70)
-            for (b2 in 1..2) {
-                val pan = if (b2 == 1) 0.30 else 0.70
-                placedVelvet(l, r, t0 + 0.27 * b2, pan, 440.00, 0.7, 0.07, 0.03, 0.40)
-                placedVelvet(l, r, t0 + 0.27 * b2, 1.0 - pan, 587.33, 0.7, 0.06, 0.03, 0.40)
-            }
+        // 6.4–7.2 с: четверо собрались — общий мягкий аккорд
+        val gath = doubleArrayOf(196.00, 293.66, 392.00, 587.33)
+        for (k in gath.indices) {
+            placedVelvet(l, r, 6.40 + 0.04 * k, 0.5, gath[k], 1.9, 0.11, 0.18, 1.20)
         }
-        // 3.6–6 с: спутники сходятся: быстрые арпеджио по панораме и растущее глиссандо
-        placedGlide(l, r, 3.60, 0.50, 196.00, 880.00, 2.4, 0.10, 0.60, 1.00)
-        val steps = 20
-        for (k in 0 until steps) {
-            val t0 = 3.6 + 0.12 * k
-            val swell = sin(PI * k / steps)
-            val pan = 0.5 + 0.42 * sin(k * 0.65)
-            val note = pent[(k * 3 + (k / 5)) % pent.size]
-            placedPluck(l, r, t0, pan, note, 0.55, 0.05 + 0.07 * swell, 5.0, 0.12)
+        // 7.2–10 с: разлёт — тона расходятся по панораме
+        val spread = doubleArrayOf(440.00, 587.33, 739.99, 880.00)
+        val spreadPan = doubleArrayOf(0.12, 0.88, 0.30, 0.70)
+        for (k in spread.indices) {
+            placedGlide(l, r, 7.20 + 0.15 * k, spreadPan[k], spread[k] * 0.5, spread[k], 2.4, 0.09, 0.60, 1.20)
         }
-        // 6 с: слияние: широкий аккорд и низкий «бум»
-        val merge = doubleArrayOf(196.00, 293.66, 392.00, 587.33)
-        for (k in merge.indices) {
-            placedVelvet(l, r, 6.00 + 0.03 * k, 0.5, merge[k], 2.2, 0.14, 0.08, 0.90)
+        // 9.6–11.25 с: рождение кругов — по восходящему глиссандо на каждый
+        val capF = doubleArrayOf(293.66, 369.99, 440.00, 554.37)
+        for (k in capF.indices) {
+            placedGlide(l, r, 9.60 + 0.55 * k, spreadPan[k], capF[k], capF[k] * 1.5, 1.1, 0.07, 0.30, 0.70)
         }
-        placedGlide(l, r, 6.00, 0.50, 130.81, 65.41, 1.2, 0.16, 0.30, 0.80)
-        // 7–9 с: зарядка: нарастающий тон и пульсирующие ноты
-        placedGlide(l, r, 7.00, 0.50, 220.00, 1320.00, 2.0, 0.09, 0.60, 1.00)
-        for (k in 0 until 8) {
-            placedPluck(l, r, 7.00 + 0.25 * k, 0.5 + 0.3 * sin(k * 1.3), pent[k % pent.size], 0.5, 0.05 + 0.01 * k, 5.0, 0.10)
+        // 9.8–17 с: пульс растущих кругов — арпеджио, которое всё ускоряется
+        var tp = 9.80
+        var k2 = 0
+        while (tp < 16.90) {
+            val prog = (tp - 9.80) / 7.10
+            val pan = 0.5 + 0.38 * sin(k2 * 0.9)
+            placedPluck(l, r, tp, pan, pent[(k2 * 2 + k2 / 4) % pent.size], 0.55, 0.045 + 0.05 * prog, 5.0, 0.10)
+            tp += 0.50 - 0.36 * prog
+            k2++
         }
-        // 9 с: выстрел лазера (быстрое падение тона), 9.65 — попадание, 10.15 — флаг (колокольчики)
-        placedGlide(l, r, 9.00, 0.50, 1760.00, 330.00, 0.8, 0.10, 0.10, 0.50)
-        placedVelvet(l, r, 9.65, 0.5, 98.00, 1.4, 0.18, 0.03, 0.90)
-        placedVelvet(l, r, 9.65, 0.5, 196.00, 1.4, 0.10, 0.03, 0.90)
+        // 14.5–17 с: «поправка часов» — две расстроенные ноты сходятся в унисон
+        placedGlide(l, r, 14.50, 0.35, 440.00 * 1.06, 440.00, 2.5, 0.07, 0.60, 0.80)
+        placedGlide(l, r, 14.50, 0.65, 440.00 * 0.94, 440.00, 2.5, 0.07, 0.60, 0.80)
+        // 17 с: круги сошлись в одной точке — светлый аккорд и «звоночек» прицела
+        val lock = doubleArrayOf(293.66, 440.00, 587.33, 880.00)
+        for (k in lock.indices) {
+            placedVelvet(l, r, 17.00 + 0.03 * k, 0.5, lock[k], 2.0, 0.12, 0.08, 1.00)
+        }
+        placedPluck(l, r, 17.00, 0.5, 1318.51, 1.4, 0.07, 3.0, 0.05)
+        // 17.2–18.3 с: зарядка, 18.3 с выстрел лазера (быстрое падение тона)
+        placedGlide(l, r, 17.20, 0.50, 220.00, 1320.00, 1.1, 0.09, 0.50, 0.60)
+        placedGlide(l, r, 18.30, 0.50, 1760.00, 330.00, 0.8, 0.10, 0.10, 0.50)
+        // 19.1 с: попадание, 19.45 с — флаг (колокольчики)
+        placedVelvet(l, r, 19.10, 0.5, 98.00, 1.6, 0.18, 0.03, 1.00)
+        placedVelvet(l, r, 19.10, 0.5, 196.00, 1.6, 0.10, 0.03, 1.00)
         val bells = doubleArrayOf(659.25, 880.00, 1046.50, 1318.50)
         for (k in bells.indices) {
-            placedPluck(l, r, 10.15 + 0.12 * k, 0.35 + 0.10 * k, bells[k], 1.6, 0.08, 3.0, 0.05)
+            placedPluck(l, r, 19.45 + 0.12 * k, 0.35 + 0.10 * k, bells[k], 1.6, 0.08, 3.0, 0.05)
         }
-        // 11.4–13.5 с: спокойный каскад вниз и собирающий аккорд
+        // 20.3–21.5 с: тёплый собирающий аккорд
+        val warm = doubleArrayOf(196.00, 293.66, 369.99, 440.00)
+        for (k in warm.indices) {
+            placedVelvet(l, r, 20.30 + 0.05 * k, 0.5, warm[k], 1.8, 0.11, 0.12, 1.00)
+        }
+        // 21.6–23.7 с: помощники улетают — спокойный каскад вниз по панораме
         val down = doubleArrayOf(880.00, 739.99, 587.33, 440.00, 369.99, 293.66, 246.94, 196.00)
         for (k in down.indices) {
-            placedVelvet(l, r, 11.4 + 0.20 * k, 0.92 - 0.12 * k, down[k], 1.0, 0.08, 0.03, 0.55)
+            placedVelvet(l, r, 21.60 + 0.30 * k, 0.92 - 0.12 * k, down[k], 1.1, 0.08, 0.03, 0.60)
         }
-        val gather = doubleArrayOf(196.00, 293.66, 369.99, 440.00)
-        for (k in gather.indices) {
-            placedVelvet(l, r, 12.90 + 0.05 * k, 0.5, gather[k], 1.6, 0.12, 0.12, 0.90)
-        }
-        // 13.5–15 с: финальный аккорд и глиссандо-«выдох»
+        // 23.6–25 с: финальный аккорд и глиссандо-«выдох»: главный спутник остаётся один
         val fin = doubleArrayOf(293.66, 440.00, 587.33, 739.99)
         for (k in fin.indices) {
-            placedVelvet(l, r, 13.55 + 0.04 * k, 0.5, fin[k], 1.45, 0.14 / (1.0 + 0.12 * k), 0.10, 0.85)
+            placedVelvet(l, r, 23.60 + 0.04 * k, 0.5, fin[k], 1.35, 0.14 / (1.0 + 0.12 * k), 0.10, 0.85)
         }
-        placedGlide(l, r, 13.60, 0.75, 392.00, 246.94, 1.3, 0.12, 0.40, 0.80)
+        placedGlide(l, r, 23.70, 0.75, 392.00, 246.94, 1.25, 0.12, 0.40, 0.80)
         val lr = reverb(l, 0.58, 1.4, 0.84)
         val rr = reverb(r, 0.58, 1.7, 0.84)
         finishSoft(lr, 115.0, 2100.0, 2, 0.60)
