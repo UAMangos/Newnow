@@ -165,10 +165,10 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
     }
 }
 
-/** Анимация выхода по кнопке «ВЫХОД» (≈2.4 с). */
+/** Анимация выхода по кнопке «ВЫХОД»: разбитый экран, пауза ≈5 с, выход. */
 @Composable
 fun ExitOverlay(onDone: () -> Unit) {
-    ExitOverlayHyperjump(onDone)
+    ExitOverlayCrack(onDone)
 }
 
 /**
