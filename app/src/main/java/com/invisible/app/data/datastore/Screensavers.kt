@@ -13,17 +13,13 @@ data class ScreensaverInfo(
 /** Перечень заставок приложения. Новая заставка добавляется одной строкой в [all]. */
 object Screensavers {
     const val PLASMA = "plasma"
-    const val VORTEX = "vortex"
-    const val PARTICLES = "particles"
-    const val HYPERJUMP = "hyperjump"
+    const val CUBES = "cubes"
     const val CRACK = "crack"
 
     val all: List<ScreensaverInfo> = listOf(
         ScreensaverInfo(PLASMA, "1. Плазменный шар", "пульсирующий шар с плазмой и музыкой", true),
-        ScreensaverInfo(VORTEX, "2. Воронка", "чёрная дыра затягивает экран", false),
-        ScreensaverInfo(PARTICLES, "3. Распад на частицы", "экран рассыпается на неоновые искры", false),
-        ScreensaverInfo(HYPERJUMP, "4. Гиперпрыжок", "полёт сквозь звёзды на огромной скорости", false),
-        ScreensaverInfo(CRACK, "5. Разбитый экран", "трещины растут, и экран гаснет", false)
+        ScreensaverInfo(CUBES, "2. Неоновые кубики", "объёмные светящиеся кубики, по ним бегут волны света", false),
+        ScreensaverInfo(CRACK, "3. Разбитый экран", "трещины растут, и экран гаснет", false)
     )
 
     private const val PREFS = "screensaver"

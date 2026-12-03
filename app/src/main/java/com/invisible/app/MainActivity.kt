@@ -32,6 +32,7 @@ import com.invisible.app.data.datastore.SettingsRepository
 import com.invisible.app.ui.components.PulseDriver
 import com.invisible.app.ui.navigation.AppNavGraph
 import com.invisible.app.ui.screens.EffectScreensaver
+import com.invisible.app.ui.screens.ScreensaverLauncher
 import com.invisible.app.ui.screens.SplashScreen
 import com.invisible.app.ui.screens.isFullScreenSaver
 import com.invisible.app.ui.theme.BgVoid
@@ -167,6 +168,17 @@ fun AppRoot() {
                                 }
                                 break
                             }
+                        }
+                    }
+                }
+                // кнопка ▶ в настройках: запуск заставки сразу, не дожидаясь простоя
+                val launchRequest = ScreensaverLauncher.request.value
+                LaunchedEffect(launchRequest) {
+                    if (launchRequest != null) {
+                        ScreensaverLauncher.request.value = null
+                        if (!idle) {
+                            saverId = launchRequest
+                            idle = true
                         }
                     }
                 }

@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.invisible.app.audio.AudioEngine
-import com.invisible.app.audio.MusicPulse
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonMagenta
 import com.invisible.app.ui.theme.NeonRed
@@ -168,22 +166,20 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
 }
 
 /**
- * Анимация выхода по кнопке «ВЫХОД» (10 с). Эффекты чередуются по кругу: воронка, распад на частицы,
- * гиперпрыжок, разбитый экран. Номер следующего эффекта запоминается между запусками приложения.
+ * Анимация выхода по кнопке «ВЫХОД» (10 с). Эффекты чередуются по кругу: распад на частицы, разбитый экран.
+ * Номер следующего эффекта запоминается между запусками приложения.
  */
 @Composable
 fun ExitOverlay(onDone: () -> Unit) {
     val ctx = LocalContext.current
     val idx = remember {
         val prefs = ctx.getSharedPreferences("exit_fx", Context.MODE_PRIVATE)
-        val cur = prefs.getInt("next", 0) % 4
-        prefs.edit().putInt("next", (cur + 1) % 4).apply()
+        val cur = prefs.getInt("next", 0) % 2
+        prefs.edit().putInt("next", (cur + 1) % 2).apply()
         cur
     }
     when (idx) {
-        0 -> ExitOverlayVortex(onDone)
-        1 -> ExitOverlayParticles(onDone)
-        2 -> ExitOverlayHyperjump(onDone)
+        0 -> ExitOverlayParticles(onDone)
         else -> ExitOverlayCrack(onDone)
     }
 }
@@ -193,41 +189,20 @@ fun ExitOverlay(onDone: () -> Unit) {
  * (нажатия блокируются), затем короткая пауза и [onDone].
  */
 @Composable
-internal fun ExitCanvas(
-    durationMs: Int = 10000,
-    onDone: () -> Unit,
-    loop: Boolean = false,
-    onTap: (() -> Unit)? = null,
-    render: DrawScope.(Float) -> Unit
-) {
+internal fun ExitCanvas(durationMs: Int = 10000, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        if (loop) {
-            // режим заставки: без звука выхода, эффект повторяется, пока пользователь не коснётся экрана
-            while (true) {
-                progress.snapTo(0f)
-                progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
-                kotlinx.coroutines.delay(600)
-            }
-        } else {
-            AudioEngine.playExit()
-            progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
-            kotlinx.coroutines.delay(250)
-            onDone()
-        }
+        AudioEngine.playExit()
+        progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
+        kotlinx.coroutines.delay(250)
+        onDone()
     }
     Canvas(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap?.invoke() }) }
+            .pointerInput(Unit) { detectTapGestures { } }
     ) {
-        if (loop) {
-            // заставка: весь эффект слегка «дышит» от центра в такт музыке
-            val k = 1f + 0.04f * MusicPulse.pulse.floatValue
-            withTransform({ scale(k, k) }) { this.render(progress.value) }
-        } else {
-            this.render(progress.value)
-        }
+        this.render(progress.value)
     }
 }
 
