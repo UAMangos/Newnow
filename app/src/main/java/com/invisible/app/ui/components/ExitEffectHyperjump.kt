@@ -23,8 +23,8 @@ import kotlin.math.sin
  * полосы (циан → маджента), затем белая вспышка и тишина с расходящимся кольцом.
  */
 @Composable
-fun ExitOverlayHyperjump(onDone: () -> Unit) {
-    ExitCanvas(onDone = onDone) { p -> drawHyperExit(p) }
+fun ExitOverlayHyperjump(onDone: () -> Unit, loop: Boolean = false, onTap: (() -> Unit)? = null) {
+    ExitCanvas(onDone = onDone, loop = loop, onTap = onTap) { p -> drawHyperExit(p) }
 }
 
 private fun DrawScope.drawHyperExit(p: Float) {

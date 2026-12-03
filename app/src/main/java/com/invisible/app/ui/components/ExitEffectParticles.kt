@@ -21,8 +21,8 @@ import kotlin.math.sin
  * каждый вспыхивает белым, превращается в неоновую искру и разлетается, оставляя за собой чёрноту.
  */
 @Composable
-fun ExitOverlayParticles(onDone: () -> Unit) {
-    ExitCanvas(durationMs = 8000, onDone = onDone) { p -> drawParticlesExit(p) }
+fun ExitOverlayParticles(onDone: () -> Unit, loop: Boolean = false, onTap: (() -> Unit)? = null) {
+    ExitCanvas(durationMs = 8000, onDone = onDone, loop = loop, onTap = onTap) { p -> drawParticlesExit(p) }
 }
 
 private fun DrawScope.drawParticlesExit(p: Float) {

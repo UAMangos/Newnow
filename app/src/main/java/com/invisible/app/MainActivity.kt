@@ -28,7 +28,9 @@ import com.invisible.app.audio.AudioEngine
 import com.invisible.app.data.datastore.Screensavers
 import com.invisible.app.data.datastore.SettingsRepository
 import com.invisible.app.ui.navigation.AppNavGraph
+import com.invisible.app.ui.screens.EffectScreensaver
 import com.invisible.app.ui.screens.SplashScreen
+import com.invisible.app.ui.screens.isFullScreenSaver
 import com.invisible.app.ui.theme.BgVoid
 import com.invisible.app.ui.theme.InvisibleTheme
 import kotlinx.coroutines.delay
@@ -132,10 +134,11 @@ fun AppRoot() {
     var stage by remember { mutableStateOf(Stage.Splash) }
     var idle by remember { mutableStateOf(false) }
 
-    // заставка по бездействию работает, только пока она включена в «Настройки → Заставка»
+    // заставка по бездействию работает, только пока включена хотя бы одна в «Настройки → Заставка»
     val context = LocalContext.current
-    val plasmaFlow = remember { SettingsRepository.isScreensaverEnabled(context, Screensavers.PLASMA) }
-    val plasmaOn by plasmaFlow.collectAsState(initial = true)
+    val enabledFlow = remember { SettingsRepository.enabledScreensavers(context) }
+    val enabledIds by enabledFlow.collectAsState(initial = listOf(Screensavers.PLASMA))
+    var saverId by remember { mutableStateOf(Screensavers.PLASMA) }
 
     // плавный переход заставки в приложение
     Crossfade(targetState = stage, animationSpec = tween(900), label = "stage") { s ->
@@ -146,27 +149,35 @@ fun AppRoot() {
             })
 
             Stage.Main -> {
-                // минута без касаний на главном экране: возвращаем заставку
-                LaunchedEffect(idle, plasmaOn) {
-                    if (!idle && plasmaOn) {
+                // минута без касаний на главном экране: включаем следующую заставку из выбранных
+                LaunchedEffect(idle, enabledIds) {
+                    if (!idle && enabledIds.isNotEmpty()) {
                         while (true) {
                             delay(1000L)
                             if (IdleClock.onHome && IdleClock.idleMs() >= IDLE_TO_SPLASH_MS) {
-                                idle = true
+                                val next = Screensavers.pickNext(context, enabledIds)
+                                if (next != null) {
+                                    saverId = next
+                                    idle = true
+                                }
                                 break
                             }
                         }
                     }
                 }
-                if (idle) {
+                val leaveSaver = {
+                    IdleClock.touch()
+                    idle = false
+                }
+                if (idle && isFullScreenSaver(saverId)) {
                     Box(Modifier.fillMaxSize().background(BgVoid)) {
-                        SplashScreen(idle = true, onFinished = {
-                            IdleClock.touch()
-                            idle = false
-                        })
+                        SplashScreen(idle = true, onFinished = leaveSaver)
                     }
                 } else {
-                    AppContent()
+                    Box(Modifier.fillMaxSize()) {
+                        AppContent()
+                        if (idle) EffectScreensaver(id = saverId, onExit = leaveSaver)
+                    }
                 }
             }
         }

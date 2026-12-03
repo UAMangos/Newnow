@@ -24,8 +24,8 @@ import kotlin.math.sin
  * и гаснет вспышкой с волной.
  */
 @Composable
-fun ExitOverlayVortex(onDone: () -> Unit) {
-    ExitCanvas(durationMs = 8000, onDone = onDone) { p -> drawVortexExit(p) }
+fun ExitOverlayVortex(onDone: () -> Unit, loop: Boolean = false, onTap: (() -> Unit)? = null) {
+    ExitCanvas(durationMs = 8000, onDone = onDone, loop = loop, onTap = onTap) { p -> drawVortexExit(p) }
 }
 
 private fun DrawScope.drawVortexExit(p: Float) {

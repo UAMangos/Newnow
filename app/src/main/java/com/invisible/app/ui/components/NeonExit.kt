@@ -191,18 +191,33 @@ fun ExitOverlay(onDone: () -> Unit) {
  * (нажатия блокируются), затем короткая пауза и [onDone].
  */
 @Composable
-internal fun ExitCanvas(durationMs: Int = 10000, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
+internal fun ExitCanvas(
+    durationMs: Int = 10000,
+    onDone: () -> Unit,
+    loop: Boolean = false,
+    onTap: (() -> Unit)? = null,
+    render: DrawScope.(Float) -> Unit
+) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        AudioEngine.playExit()
-        progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
-        kotlinx.coroutines.delay(250)
-        onDone()
+        if (loop) {
+            // режим заставки: без звука выхода, эффект повторяется, пока пользователь не коснётся экрана
+            while (true) {
+                progress.snapTo(0f)
+                progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
+                kotlinx.coroutines.delay(600)
+            }
+        } else {
+            AudioEngine.playExit()
+            progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
+            kotlinx.coroutines.delay(250)
+            onDone()
+        }
     }
     Canvas(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { } }
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap?.invoke() }) }
     ) {
         this.render(progress.value)
     }

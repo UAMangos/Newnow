@@ -33,6 +33,14 @@ object SettingsRepository {
         return context.applicationContext.invisibleDataStore.data.map { prefs -> prefs[key] ?: default }
     }
 
+    /** Идентификаторы всех включённых заставок в порядке списка. Пусто, если пользователь выключил все. */
+    fun enabledScreensavers(context: Context): Flow<List<String>> =
+        context.applicationContext.invisibleDataStore.data.map { prefs ->
+            Screensavers.all
+                .filter { prefs[booleanPreferencesKey("saver_${it.id}")] ?: it.enabledByDefault }
+                .map { it.id }
+        }
+
     suspend fun setScreensaverEnabled(context: Context, id: String, enabled: Boolean) {
         val key = booleanPreferencesKey("saver_$id")
         context.applicationContext.invisibleDataStore.edit { prefs -> prefs[key] = enabled }

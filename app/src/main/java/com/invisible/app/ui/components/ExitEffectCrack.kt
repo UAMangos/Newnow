@@ -46,17 +46,26 @@ private val CRACK_HIT_SEC = floatArrayOf(0f, 2.6f, 5.2f)
  * мигает и гаснет. Всего 10 секунд, затем выход из приложения.
  */
 @Composable
-fun ExitOverlayCrack(onDone: () -> Unit) {
+fun ExitOverlayCrack(onDone: () -> Unit, loop: Boolean = false, onTap: (() -> Unit)? = null) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(CRACK_TOTAL_MS, easing = LinearEasing))
-        kotlinx.coroutines.delay(200)
-        onDone()
+        if (loop) {
+            // режим заставки: эффект повторяется, пока пользователь не коснётся экрана
+            while (true) {
+                progress.snapTo(0f)
+                progress.animateTo(1f, tween(CRACK_TOTAL_MS, easing = LinearEasing))
+                kotlinx.coroutines.delay(600)
+            }
+        } else {
+            progress.animateTo(1f, tween(CRACK_TOTAL_MS, easing = LinearEasing))
+            kotlinx.coroutines.delay(200)
+            onDone()
+        }
     }
     Canvas(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { } }
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap?.invoke() }) }
     ) {
         drawCrack(progress.value * CRACK_TOTAL_MS / 1000f)
     }
