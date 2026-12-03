@@ -69,6 +69,10 @@ private const val DUST = 34            // искры, летящие по орб
 private const val RAYS = 28            // лучи-корона вокруг обода, вспыхивают на ударах
 private const val BOLTS = 4            // молнии из ядра к поверхности на ударах
 private const val BOLT_SEG = 7
+private const val PLASMA_FULL_S = 30f     // за сколько секунд шар полностью становится плазменным
+private const val PLASMA_ARCS = 14        // сколько плазменных нитей в полностью плазменном шаре
+private const val ARC_SEG = 8
+private const val ARC_BRANCH = 3
 
 private fun hash01(i: Int): Float {
     val v = sin(i * 12.9898f) * 43758.547f
@@ -189,6 +193,7 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
     // лучи-корона и молнии
     val rayBuf = FloatArray(RAYS * 4)
     val boltBuf = FloatArray(BOLTS * BOLT_SEG * 4)
+    val arcBuf = FloatArray(PLASMA_ARCS * (ARC_SEG + ARC_BRANCH) * 4)
 
     val palette = IntArray(PAL)
     var lineShader: LinearGradient? = null
@@ -522,8 +527,16 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             val ringR = radius * 1.24f
             val tilt = 0.42f + 0.05f * sin(t / 9f * TWO_PI) + 0.07f * sin(t * 0.9f) // покачивание оси
 
-            val core = neonColor(colorT)
-            val shell = neonColor(colorT + 0.45f)
+            // степень превращения в плазму: на первой заставке растёт со временем, на заставке после
+            // бездействия шар сразу полностью плазменный (он уже «созрел» на первой заставке)
+            val plasmaLin = if (idle) 1f else (t / PLASMA_FULL_S).coerceIn(0f, 1f)
+            val plasma = plasmaLin * plasmaLin * (3f - 2f * plasmaLin)
+            val plasmaCore = lerp(Color(0xFFFF2BD6), Color(0xFFB04DFF), 0.5f + 0.5f * sin(t * 0.40f))
+            val plasmaShell = lerp(Color(0xFF3D7BFF), Color(0xFF00E5FF), 0.5f + 0.5f * sin(t * 0.30f + 1f))
+            val pcI = plasmaCore.toArgb()
+            val psI = plasmaShell.toArgb()
+            val core = lerp(neonColor(colorT), plasmaCore, plasma)
+            val shell = lerp(neonColor(colorT + 0.45f), plasmaShell, plasma)
             val coreI = core.toArgb()
             val shellI = shell.toArgb()
 
@@ -543,7 +556,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                     val f = k / (layers - 1f)
                     val localBreath = (1f - f) * breath + f * breath2
                     val rad = radius * (0.85f + 2.0f * f) * (1f + 0.08f * localBreath * (f + 0.3f))
-                    val col = neonColor(colorT + 0.06f * k + 0.12f * breath).toArgb()
+                    val col = lerp(neonColor(colorT + 0.06f * k + 0.12f * breath), if (k % 2 == 0) plasmaCore else plasmaShell, plasma * 0.9f).toArgb()
                     val a = ((0.30f - 0.18f * f) * (0.65f + 0.55f * localBreath) + 0.22f * intensity * (1f - 0.5f * f))
                         .coerceIn(0f, 0.8f)
                     gfx.sprite(cv, gfx.glow, c.x, c.y, rad, argb(col, a))
@@ -559,10 +572,79 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             if (!glow) drawDust(cv, gfx, false, u, t, coreI, shellI, intensity)
 
             // --- ядро атома: светящееся, бьётся вместе с сердцем ---
-            val nuc = radius * (0.30f + 0.10f * b1 + 0.06f * b2 + 0.02f * breath)
+            val nuc = radius * (0.30f + 0.10f * b1 + 0.06f * b2 + 0.02f * breath + 0.08f * plasma)
             gfx.sprite(cv, gfx.glow, c.x, c.y, nuc * (if (glow) 1.7f else 1.0f), argb(mixWhite(shellI, 0.45f), if (glow) 0.8f else 0.85f))
             if (!glow) {
-                gfx.sprite(cv, gfx.dot, c.x, c.y, nuc * 0.34f, argb(mixWhite(coreI, 0.85f), 1f))
+                gfx.sprite(cv, gfx.dot, c.x, c.y, nuc * (0.34f + 0.22f * plasma), argb(mixWhite(coreI, 0.85f), 1f))
+            }
+
+            // --- плазма: туманное свечение внутри шара и живые нити от ядра к оболочке ---
+            if (!glow && plasma > 0.01f) {
+                val pulseP = 0.55f + 0.45f * breath + 0.40f * intensity
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.98f, argb(pcI, 0.30f * plasma * pulseP))
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.60f, argb(mixWhite(psI, 0.5f), 0.35f * plasma * pulseP))
+                val nArcs = (plasma * PLASMA_ARCS).toInt().coerceIn(1, PLASMA_ARCS)
+                val tick = floor(t * 11f).toInt()
+                var na = 0
+                for (q in 0 until nArcs) {
+                    val ang = TWO_PI * hash01(q * 13 + 3) + 0.9f * sin(t * (0.25f + 0.07f * (q % 5)) + q * 1.3f)
+                    val ca = cos(ang)
+                    val sa = sin(ang)
+                    val reach = radius * (0.80f + 0.18f * hash01(q * 5 + tick / 3) + 0.06f * intensity)
+                    var x0 = c.x
+                    var y0 = c.y
+                    var midX = c.x
+                    var midY = c.y
+                    for (sg in 1..ARC_SEG) {
+                        val f = sg / ARC_SEG.toFloat()
+                        val jit = (hash01(tick * 31 + q * 17 + sg) - 0.5f) * radius * 0.26f * sin(PI.toFloat() * f)
+                        val x1 = c.x + ca * reach * f - sa * jit
+                        val y1 = c.y + sa * reach * f + ca * jit
+                        gfx.arcBuf[na] = x0
+                        gfx.arcBuf[na + 1] = y0
+                        gfx.arcBuf[na + 2] = x1
+                        gfx.arcBuf[na + 3] = y1
+                        na += 4
+                        if (sg == ARC_SEG / 2) {
+                            midX = x1
+                            midY = y1
+                        }
+                        x0 = x1
+                        y0 = y1
+                    }
+                    // короткое ответвление от середины нити
+                    val side = if (hash01(q * 7 + 1) < 0.5f) 1f else -1f
+                    val brAng = ang + side * (0.5f + 0.5f * hash01(tick + q))
+                    val cb = cos(brAng)
+                    val sb = sin(brAng)
+                    var u0 = midX
+                    var v0 = midY
+                    for (sg in 1..ARC_BRANCH) {
+                        val f = sg / ARC_BRANCH.toFloat()
+                        val len = radius * 0.28f * f
+                        val jit = (hash01(tick * 29 + q * 19 + sg + 50) - 0.5f) * radius * 0.12f
+                        val u1 = midX + cb * len - sb * jit
+                        val v1 = midY + sb * len + cb * jit
+                        gfx.arcBuf[na] = u0
+                        gfx.arcBuf[na + 1] = v0
+                        gfx.arcBuf[na + 2] = u1
+                        gfx.arcBuf[na + 3] = v1
+                        na += 4
+                        u0 = u1
+                        v0 = v1
+                    }
+                }
+                val fadeIn = (plasma * 3f).coerceIn(0f, 1f)
+                lp.shader = null
+                lp.strokeWidth = (4.2f + 2.2f * intensity) * u
+                lp.color = argb(psI, 0.22f * fadeIn * pulseP.coerceAtMost(1.2f))
+                cv.drawLines(gfx.arcBuf, 0, na, lp)
+                lp.strokeWidth = 1.9f * u
+                lp.color = argb(pcI, 0.70f * fadeIn)
+                cv.drawLines(gfx.arcBuf, 0, na, lp)
+                lp.strokeWidth = 0.9f * u
+                lp.color = argb(0xFFFFFF, 0.90f * fadeIn)
+                cv.drawLines(gfx.arcBuf, 0, na, lp)
             }
 
             // --- молнии из ядра к поверхности: вспыхивают на ударах, каждый раз в новых направлениях ---
@@ -641,7 +723,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                     val a = rot + TWO_PI * q / RAYS
                     val flick = 0.5f + 0.5f * sin(t * 3f + q * 1.9f)
                     val r1 = radius * (1.07f + 0.06f * b1)
-                    val r2 = r1 + radius * (0.05f + 0.24f * b1 * (0.4f + 0.6f * flick) + 0.04f * breath)
+                    val r2 = r1 + radius * (0.05f + 0.24f * b1 * (0.4f + 0.6f * flick) + 0.04f * breath + 0.10f * plasma * flick)
                     val ca = cos(a)
                     val sa = sin(a)
                     gfx.rayBuf[nr] = c.x + ca * r1
@@ -652,7 +734,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 }
                 lp.shader = null
                 lp.strokeWidth = 1.5f * u
-                lp.color = argb(shellI, 0.16f + 0.60f * b1)
+                lp.color = argb(shellI, 0.16f + 0.60f * b1 + 0.15f * plasma)
                 cv.drawLines(gfx.rayBuf, 0, nr, lp)
             }
 
@@ -679,7 +761,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 val d = gfx.pd[i]
                 val yf = ((gfx.py[i] - topY) * inv2R).coerceIn(0f, 1f)
                 val rgb = gfx.palette[(yf * (PAL - 1) + 0.5f).toInt()]
-                val r = (1.2f + 2.6f * d) * scale
+                val r = (1.2f + 2.6f * d) * scale * (1f + 0.25f * plasma)
                 if (glow) {
                     gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 3.2f * u, argb(rgb, 0.35f + 0.5f * d))
                 } else {
