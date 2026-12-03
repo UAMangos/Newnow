@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonMagenta
+import com.invisible.app.ui.theme.neonColor
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -50,6 +51,17 @@ private fun DrawScope.drawHyperExit(p: Float) {
             lerp(NeonCyan, NeonMagenta, (speed - 0.5f) * 2f)
         }
         val streak = 0.01f + 0.32f * speed * speed
+        // неоновые кольца-«врата» тоннеля, летящие на зрителя
+        for (k in 0 until 4) {
+            val rf = exitFract(travel * 0.35f + k * 0.25f)
+            val rr = maxR * rf * rf
+            val ra = 0.30f * speed * starFade * (rf * (1f - rf) * 4f)
+            val rc = if (k % 2 == 0) NeonCyan else NeonMagenta
+            if (ra > 0.005f && rr > 1f) {
+                drawCircle(rc.withA(ra * 0.5f), rr, Offset(cx, cy), style = Stroke((10f * rf + 2f) * u))
+                drawCircle(rc.withA(ra), rr, Offset(cx, cy), style = Stroke(1.6f * u))
+            }
+        }
         for (i in 0 until 260) {
             val ang = exitHash01(i, 11) * twoPi
             val sp = 0.6f + 0.8f * exitHash01(i, 12)
@@ -59,13 +71,14 @@ private fun DrawScope.drawHyperExit(p: Float) {
             val rTail = tTail * tTail * maxR
             val ca = cos(ang)
             val sa = sin(ang)
-            drawLine(
-                col.withA((0.25f + 0.75f * t) * starFade),
-                Offset(cx + ca * rTail, cy + sa * rTail),
-                Offset(cx + ca * rHead, cy + sa * rHead),
-                (0.8f + 2.6f * t) * u,
-                StrokeCap.Round
-            )
+            val sc = lerp(col, neonColor(exitHash01(i, 15) + p * 0.6f), 0.35f * speed)
+            val al = (0.25f + 0.75f * t) * starFade
+            val sw = (0.8f + 2.6f * t) * u
+            val s0 = Offset(cx + ca * rTail, cy + sa * rTail)
+            val s1 = Offset(cx + ca * rHead, cy + sa * rHead)
+            drawLine(sc.withA(al * 0.16f), s0, s1, sw * 4.2f, StrokeCap.Round)
+            drawLine(sc.withA(al), s0, s1, sw, StrokeCap.Round)
+            drawLine(Color.White.withA(al * 0.8f), s0, s1, sw * 0.35f, StrokeCap.Round)
         }
         // светящееся ядро в центре туннеля
         val cr = max(1f, maxR * 0.15f * speed + 6f * u)

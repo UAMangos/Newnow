@@ -25,7 +25,7 @@ import kotlin.math.sin
  */
 @Composable
 fun ExitOverlayVortex(onDone: () -> Unit) {
-    ExitCanvas(onDone = onDone) { p -> drawVortexExit(p) }
+    ExitCanvas(durationMs = 8000, onDone = onDone) { p -> drawVortexExit(p) }
 }
 
 private fun DrawScope.drawVortexExit(p: Float) {
@@ -76,15 +76,15 @@ private fun DrawScope.drawVortexExit(p: Float) {
             val base = exitHash01(i, 3)
             val r = rad + ringW * (1f - ft) * (1f - ft)
             val ang = base * twoPi + ft * 3.5f + rot * 0.5f
-            drawCircle(
-                Color.White.withA(ft * ringA),
-                (0.4f + ft) * 2.2f * u,
-                Offset(o.x + cos(ang) * r, o.y + sin(ang) * r)
-            )
+            val pc = Offset(o.x + cos(ang) * r, o.y + sin(ang) * r)
+            drawCircle(neonColor(base + p).withA(0.22f * ft * ringA), (0.4f + ft) * 6.5f * u, pc)
+            drawCircle(Color.White.withA(ft * ringA), (0.4f + ft) * 2.2f * u, pc)
         }
 
         // горизонт событий: свечение, неон и тонкая белая кромка
+        drawCircle(NeonMagenta.withA(0.10f * ringA), rad, o, style = Stroke(42f * u))
         drawCircle(NeonMagenta.withA(0.25f * ringA), rad, o, style = Stroke(16f * u))
+        drawCircle(NeonCyan.withA(0.22f * ringA), rad, o, style = Stroke(9f * u))
         drawCircle(NeonCyan.withA(0.85f * ringA), rad, o, style = Stroke(3f * u))
         drawCircle(Color.White.withA(0.90f * ringA), rad, o, style = Stroke(1.2f * u))
     }

@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
 import com.invisible.app.ui.theme.neonColor
@@ -20,7 +22,7 @@ import kotlin.math.sin
  */
 @Composable
 fun ExitOverlayParticles(onDone: () -> Unit) {
-    ExitCanvas(onDone = onDone) { p -> drawParticlesExit(p) }
+    ExitCanvas(durationMs = 8000, onDone = onDone) { p -> drawParticlesExit(p) }
 }
 
 private fun DrawScope.drawParticlesExit(p: Float) {
@@ -78,12 +80,35 @@ private fun DrawScope.drawParticlesExit(p: Float) {
             val offY = uy * spread * q * q + sin(ang) * cell * 2f * q - cell * 4f * q * rnd2
             val sz = cell * 0.78f * (1f - 0.75f * q)
             val col = if (q < 0.12f) Color.White else neonColor(rnd2 + p * 0.5f)
-            drawRect(
-                col.withA(1f - q * q),
-                Offset(cxx - sz / 2f + offX, cyy - sz / 2f + offY),
-                Size(sz, sz)
-            )
+            val fade = 1f - q * q
+            val px = cxx + offX
+            val py = cyy + offY
+            // светящийся хвост за частью искр
+            if (rnd1 > 0.45f) {
+                val qb = (q - 0.12f).coerceAtLeast(0f)
+                val bx = cxx + ux * spread * qb * qb + cos(ang) * cell * 2f * qb
+                val by = cyy + uy * spread * qb * qb + sin(ang) * cell * 2f * qb - cell * 4f * qb * rnd2
+                drawLine(col.withA(0.45f * fade), Offset(bx, by), Offset(px, py), sz * 0.45f, StrokeCap.Round)
+            }
+            // мягкое неоновое сияние вокруг искры
+            drawCircle(col.withA(0.10f * fade), sz * 1.9f, Offset(px, py))
+            drawCircle(col.withA(0.22f * fade), sz * 1.1f, Offset(px, py))
+            // сама искра: цветной квадрат с белой горячей сердцевиной
+            drawRect(col.withA(fade), Offset(px - sz / 2f, py - sz / 2f), Size(sz, sz))
+            drawRect(Color.White.withA(0.85f * fade), Offset(px - sz * 0.22f, py - sz * 0.22f), Size(sz * 0.44f, sz * 0.44f))
         }
+    }
+
+    // неоновая волна-фронт, бегущая от кнопки по экрану
+    val u = 1.dp.toPx()
+    val frontP = ((p - 0.05f) / 0.55f).coerceIn(0f, 1f)
+    if (frontP > 0f && frontP < 1f) {
+        val fr = maxD * frontP
+        val fc = neonColor(p * 1.5f)
+        val fa = 1f - frontP
+        drawCircle(fc.withA(0.10f * fa), fr, origin, style = Stroke(40f * u))
+        drawCircle(fc.withA(0.28f * fa), fr, origin, style = Stroke(12f * u))
+        drawCircle(Color.White.withA(0.65f * fa), fr, origin, style = Stroke(2f * u))
     }
 
     // финал: гарантированно чёрный экран
