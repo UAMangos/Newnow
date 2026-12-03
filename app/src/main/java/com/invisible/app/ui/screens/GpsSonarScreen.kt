@@ -1830,16 +1830,6 @@ private class GP(val o: Offset, val vis: Boolean, val z: Float)
 
 private class GpsV3(val x: Float, val y: Float, val z: Float)
 
-/** Состояние одного спутника: положение (в радиусах Земли), масштаб, крен, вес «шоу», прогресс взлёта. */
-private class GpsSat(
-    val v: GpsV3,
-    val vis: Boolean,
-    val sc: Float,
-    val roll: Float,
-    val wgt: Float,
-    val up: Float
-)
-
 private fun gpsLen(a: GpsV3): Float = sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
 
 private fun gpsSmooth(x: Float): Float {

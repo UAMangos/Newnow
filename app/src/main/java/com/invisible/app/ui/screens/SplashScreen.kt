@@ -445,7 +445,10 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
 
     // Музыка заставки: стартует с экраном и заново запускается, если приложение вернулось из фона
     val resumes = AppLifecycle.resumeCount
-    LaunchedEffect(resumes) { AudioEngine.playSplashMusic() }
+    LaunchedEffect(resumes) {
+        AudioEngine.setSplashMusicEnabled(true) // музыка запуска всегда включена
+        AudioEngine.playSplashMusic()
+    }
     DisposableEffect(Unit) { onDispose { AudioEngine.stopSplashMusic() } }
 
     // единое покадровое время: всё в анимации идёт от него, поэтому ход ровный на любой частоте экрана

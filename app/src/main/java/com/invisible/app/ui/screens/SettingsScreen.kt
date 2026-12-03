@@ -71,17 +71,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ScreensaverLauncher.request.value = info.id
                 }
             }
-            NeonButton(text = "▶ Запустить выбранные", color = NeonGreen) {
-                val next = Screensavers.pickNext(context, enabledIds)
-                if (next != null) {
-                    AudioEngine.click()
-                    ScreensaverLauncher.request.value = next
-                }
-            }
             if (enabledIds.isEmpty()) {
                 HintText("Сейчас выбрано ноль заставок: включите хотя бы одну тумблером.")
-            } else {
-                HintText("Если выбрано несколько, каждое нажатие показывает следующую по кругу.")
             }
         }
         PulseCard()
@@ -221,7 +212,6 @@ private fun PulseCard() {
 @Composable
 private fun SoundCard() {
     var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
-    var splashMusic by remember { mutableStateOf(AudioEngine.isSplashMusicEnabled()) }
 
     SectionTitle("Звук")
     NeonCard(color = NeonCyan) {
@@ -254,41 +244,6 @@ private fun SoundCard() {
                         // на главном экране музыка вернётся сама при следующем входе; здесь только щелчок
                     }
                 }
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = "Музыка при запуске",
-                    style = BodyStyle.copy(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                )
-                Text(
-                    text = "ритмичная музыка с саксофоном звучит только на экране запуска приложения. " +
-                        "Когда заставка включается сама от бездействия, играет музыка главного экрана",
-                    style = CaptionStyle.copy(fontSize = 13.sp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(
-                checked = splashMusic,
-                onCheckedChange = { value ->
-                    AudioEngine.click()
-                    splashMusic = value
-                    AudioEngine.setSplashMusicEnabled(value)
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = NeonGreen,
-                    uncheckedThumbColor = Color(0xFFAAAAAA),
-                    uncheckedTrackColor = Color(0xFF2A2A36),
-                    uncheckedBorderColor = Color(0xFF555566)
-                )
             )
         }
     }
