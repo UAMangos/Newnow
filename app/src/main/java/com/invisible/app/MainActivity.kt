@@ -150,6 +150,7 @@ fun AppRoot() {
     Crossfade(targetState = stage, animationSpec = tween(900), label = "stage") { s ->
         when (s) {
             Stage.Splash -> SplashScreen(onFinished = {
+                AudioEngine.startupPhase = false
                 IdleClock.touch()
                 stage = Stage.Main
             })
@@ -187,6 +188,8 @@ fun AppRoot() {
                     idle = false
                 }
                 if (idle && isFullScreenSaver(saverId)) {
+                    // по бездействию играет музыка главного экрана, а не музыка заставки
+                    LaunchedEffect(Unit) { AudioEngine.playHomeMusic() }
                     Box(Modifier.fillMaxSize().background(BgVoid)) {
                         SplashScreen(idle = true, onFinished = leaveSaver)
                     }

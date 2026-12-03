@@ -46,6 +46,25 @@ object AudioEngine {
             }
         }
 
+    /**
+     * Музыка заставки разрешена только в самом начале (экран запуска приложения) и только если пользователь
+     * сам включил её в «Настройки». По бездействию заставки играют музыку главного экрана.
+     */
+    @Volatile
+    var startupPhase: Boolean = true
+
+    private const val AUDIO_PREFS = "audio_settings"
+    private const val KEY_SPLASH_MUSIC = "splash_music"
+
+    fun isSplashMusicEnabled(): Boolean =
+        appCtx?.getSharedPreferences(AUDIO_PREFS, android.content.Context.MODE_PRIVATE)
+            ?.getBoolean(KEY_SPLASH_MUSIC, false) ?: false
+
+    fun setSplashMusicEnabled(value: Boolean) {
+        appCtx?.getSharedPreferences(AUDIO_PREFS, android.content.Context.MODE_PRIVATE)
+            ?.edit()?.putBoolean(KEY_SPLASH_MUSIC, value)?.apply()
+    }
+
     /** Пиковая громкость сердцебиения: ещё тише прежних 0.63, чтобы микродинамик не хрипел. */
     private const val HEART_LEVEL = 0.42
 
@@ -511,7 +530,7 @@ object AudioEngine {
      * музыка играет, ничего не делает. Громкость нарастает за ~1 с.
      */
     fun playSplashMusic() {
-        if (!enabled) return
+        if (!enabled || !startupPhase || !isSplashMusicEnabled()) return
         val gen = synchronized(splashLock) {
             if (splashActive) -1 else {
                 splashGen++

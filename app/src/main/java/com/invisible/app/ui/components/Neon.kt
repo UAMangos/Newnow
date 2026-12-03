@@ -240,10 +240,7 @@ fun ScreenScaffold(
                 .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                NeonButton(text = "← Назад", color = accent) {
-                    AudioEngine.back()
-                    onBack()
-                }
+                Back3DButton(onClick = onBack, color = accent)
                 if (header != null) {
                     Spacer(Modifier.width(12.dp))
                     Box(Modifier.weight(1f)) { header() }

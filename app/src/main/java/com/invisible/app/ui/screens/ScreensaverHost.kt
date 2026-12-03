@@ -11,6 +11,7 @@ import com.invisible.app.IdleClock
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.data.datastore.Screensavers
 import com.invisible.app.ui.components.ExitOverlayCrack
+import com.invisible.app.ui.components.GlitchScreensaver
 import com.invisible.app.ui.components.NeonCubesScreensaver
 
 /** Запрос «запустить заставку сейчас» (кнопка ▶ в настройках). Его подхватывает корень приложения. */
@@ -36,6 +37,7 @@ fun EffectScreensaver(id: String, onExit: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         when (id) {
             Screensavers.CUBES -> NeonCubesScreensaver(onTap = onExit)
+            Screensavers.GLITCH -> GlitchScreensaver(onTap = onExit)
             Screensavers.CRACK -> ExitOverlayCrack(onDone = {}, loop = true, onTap = onExit)
             else -> Unit
         }

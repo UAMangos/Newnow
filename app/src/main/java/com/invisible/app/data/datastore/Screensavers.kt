@@ -14,12 +14,14 @@ data class ScreensaverInfo(
 object Screensavers {
     const val PLASMA = "plasma"
     const val CUBES = "cubes"
+    const val GLITCH = "glitch"
     const val CRACK = "crack"
 
     val all: List<ScreensaverInfo> = listOf(
         ScreensaverInfo(PLASMA, "1. Плазменный шар", "пульсирующий шар с плазмой и музыкой", true),
         ScreensaverInfo(CUBES, "2. Неоновые кубики", "объёмные светящиеся кубики, по ним бегут волны света", false),
-        ScreensaverInfo(CRACK, "3. Разбитый экран", "трещины растут, и экран гаснет", false)
+        ScreensaverInfo(GLITCH, "3. Глитч", "цифровые помехи: полосы сдвигаются, цвета раздваиваются", false),
+        ScreensaverInfo(CRACK, "4. Разбитый экран", "трещины растут, и экран гаснет", false)
     )
 
     private const val PREFS = "screensaver"

@@ -39,6 +39,8 @@ import com.invisible.app.data.datastore.ScreensaverInfo
 import com.invisible.app.data.datastore.Screensavers
 import com.invisible.app.data.datastore.SettingsRepository
 import com.invisible.app.ui.components.HintText
+import com.invisible.app.ui.components.Neon3DButton
+import com.invisible.app.ui.components.Neon3DTextButton
 import com.invisible.app.ui.components.NeonButton
 import com.invisible.app.ui.components.NeonCard
 import com.invisible.app.ui.components.ScreenScaffold
@@ -83,21 +85,20 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
         }
         PulseCard()
+        SoundCard()
     }
 }
 
-/** Маленькая кнопка «запустить сейчас». */
+/** Маленькая объёмная кнопка «запустить сейчас». */
 @Composable
 private fun PlayChip(onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(NeonCyan.copy(alpha = 0.15f))
-            .border(1.4.dp, NeonCyan, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
+    Neon3DButton(
+        color = NeonCyan,
+        onClick = onClick,
+        depth = 4.dp,
+        cornerRadius = 10.dp,
+        horizontalPadding = 12.dp,
+        verticalPadding = 5.dp
     ) {
         Text(text = "▶", style = BodyStyle.copy(color = Color.White, fontSize = 14.sp))
     }
@@ -212,6 +213,83 @@ private fun PulseCard() {
                     launcher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
+        }
+    }
+}
+
+/** Раздел «Звук»: общий выключатель звука (раньше был на главном экране) и музыка экрана запуска. */
+@Composable
+private fun SoundCard() {
+    var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
+    var splashMusic by remember { mutableStateOf(AudioEngine.isSplashMusicEnabled()) }
+
+    SectionTitle("Звук")
+    NeonCard(color = NeonCyan) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Звук приложения",
+                    style = BodyStyle.copy(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    text = "включает и выключает всю музыку и звуки кнопок",
+                    style = CaptionStyle.copy(fontSize = 13.sp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Neon3DTextButton(
+                text = if (soundOn) "Звук: ВКЛ" else "Звук: ВЫКЛ",
+                color = if (soundOn) NeonGreen else NeonCyan,
+                onClick = {
+                    soundOn = !soundOn
+                    AudioEngine.enabled = soundOn
+                    if (soundOn) {
+                        AudioEngine.click()
+                        // на главном экране музыка вернётся сама при следующем входе; здесь только щелчок
+                    }
+                }
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Музыка при запуске",
+                    style = BodyStyle.copy(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    text = "ритмичная музыка с саксофоном звучит только на экране запуска приложения. " +
+                        "Когда заставка включается сама от бездействия, играет музыка главного экрана",
+                    style = CaptionStyle.copy(fontSize = 13.sp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = splashMusic,
+                onCheckedChange = { value ->
+                    AudioEngine.click()
+                    splashMusic = value
+                    AudioEngine.setSplashMusicEnabled(value)
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = NeonGreen,
+                    uncheckedThumbColor = Color(0xFFAAAAAA),
+                    uncheckedTrackColor = Color(0xFF2A2A36),
+                    uncheckedBorderColor = Color(0xFF555566)
+                )
+            )
         }
     }
 }

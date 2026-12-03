@@ -78,6 +78,7 @@ import com.invisible.app.ui.components.NeonButton
 import com.invisible.app.ui.components.NeonExitButton
 import com.invisible.app.ui.components.findActivity
 import com.invisible.app.audio.AudioEngine
+import com.invisible.app.ui.components.Neon3DTextButton
 import com.invisible.app.ui.components.NeonBackground
 import com.invisible.app.ui.components.NeonCanvas
 import com.invisible.app.ui.components.NeonText
@@ -94,7 +95,6 @@ import kotlin.math.sin
 @Composable
 fun HomeScreen(onNavigate: (String) -> Unit) {
     val context = LocalContext.current
-    var soundOn by remember { mutableStateOf(AudioEngine.enabled) }
     var exiting by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
@@ -131,38 +131,12 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NeonChip(
-                    phaseState = phaseState,
-                    shift = 0.6f,
-                    onClick = {
-                        AudioEngine.click()
-                        onNavigate("settings")
-                    }
-                ) {
-                    Text(
-                        text = "Настройки",
-                        style = BodyStyle.copy(color = Color.White, fontSize = 13.sp)
-                    )
-                }
-                NeonChip(
-                    phaseState = phaseState,
-                    shift = 0.3f,
-                    onClick = {
-                        soundOn = !soundOn
-                        AudioEngine.enabled = soundOn
-                        if (soundOn) {
-                            AudioEngine.click()
-                            AudioEngine.playHomeMusic() // «Звук: ВКЛ» возвращает музыку
-                        }
-                    }
-                ) {
-                    Text(
-                        text = if (soundOn) "Звук: ВКЛ" else "Звук: ВЫКЛ",
-                        style = BodyStyle.copy(color = Color.White, fontSize = 13.sp)
-                    )
+                SettingsButton3D(phaseState) {
+                    AudioEngine.click()
+                    onNavigate("settings")
                 }
             }
 
@@ -226,6 +200,16 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
         }
 
     }
+}
+
+/** Объёмная кнопка «Настройки» справа сверху; цвет переливается вместе с общей фазой. */
+@Composable
+private fun SettingsButton3D(phaseState: State<Float>, onClick: () -> Unit) {
+    Neon3DTextButton(
+        text = "Настройки",
+        color = neonColor(phaseState.value + 0.6f),
+        onClick = onClick
+    )
 }
 
 /** Небольшая неоновая «таблетка» сверху экрана; цвет переливается вместе с общей фазой. */
