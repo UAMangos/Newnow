@@ -29,7 +29,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-private const val CRACK_TOTAL_MS = 5700
+private const val CRACK_TOTAL_MS = 10000
 private const val CRACK_RAYS = 16
 private const val CRACK_LEVELS = 9
 private const val CRACK_TWO_PI = 6.2831855f
@@ -52,9 +52,13 @@ fun ExitOverlayCrack(onDone: () -> Unit) {
             .fillMaxSize()
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
-        drawCrack(progress.value * CRACK_TOTAL_MS / 1000f)
+        drawCrack(crackTime(progress.value * CRACK_TOTAL_MS / 1000f))
     }
 }
+
+/** Перевод реального времени (0..10 с) во внутреннее время сценария (0..5.7): трещины быстро, пауза растянута. */
+private fun crackTime(sec: Float): Float =
+    if (sec < 1.0f) sec else 1.0f + (sec - 1.0f) * (4.7f / 9.0f)
 
 /** Точка k-го уровня на луче i (с неровностью, одинаковая в каждом кадре). */
 private fun crackPt(o: Offset, maxR: Float, i: Int, k: Int): Offset {

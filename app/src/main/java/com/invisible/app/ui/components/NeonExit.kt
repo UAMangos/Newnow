@@ -165,10 +165,25 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
     }
 }
 
-/** Анимация выхода по кнопке «ВЫХОД»: разбитый экран, пауза ≈5 с, выход. */
+/**
+ * Анимация выхода по кнопке «ВЫХОД» (10 с). Эффекты чередуются по кругу: воронка, распад на частицы,
+ * гиперпрыжок, разбитый экран. Номер следующего эффекта запоминается между запусками приложения.
+ */
 @Composable
 fun ExitOverlay(onDone: () -> Unit) {
-    ExitOverlayCrack(onDone)
+    val ctx = LocalContext.current
+    val idx = remember {
+        val prefs = ctx.getSharedPreferences("exit_fx", Context.MODE_PRIVATE)
+        val cur = prefs.getInt("next", 0) % 4
+        prefs.edit().putInt("next", (cur + 1) % 4).apply()
+        cur
+    }
+    when (idx) {
+        0 -> ExitOverlayVortex(onDone)
+        1 -> ExitOverlayParticles(onDone)
+        2 -> ExitOverlayHyperjump(onDone)
+        else -> ExitOverlayCrack(onDone)
+    }
 }
 
 /**
@@ -176,7 +191,7 @@ fun ExitOverlay(onDone: () -> Unit) {
  * (нажатия блокируются), затем короткая пауза и [onDone].
  */
 @Composable
-internal fun ExitCanvas(durationMs: Int = 2400, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
+internal fun ExitCanvas(durationMs: Int = 10000, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         AudioEngine.playExit()

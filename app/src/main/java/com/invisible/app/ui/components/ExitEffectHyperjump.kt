@@ -1,7 +1,5 @@
 package com.invisible.app.ui.components
 
-import androidx.compose.ui.graphics.nativeCanvas
-
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -38,7 +36,7 @@ private fun DrawScope.drawHyperExit(p: Float) {
     val twoPi = (2.0 * PI).toFloat()
 
     val speed = exitSmooth(p / 0.62f)
-    val travel = 8f * p * p * p
+    val travel = 20f * p * p * p
 
     // фон: затемнение, после вспышки — чёрный
     drawRect(Color.Black.withA(max(0.92f * exitSmooth(p / 0.35f), exitSmooth((p - 0.55f) / 0.10f))))
