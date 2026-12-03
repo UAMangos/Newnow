@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -605,7 +606,10 @@ private const val GPS_SAT_SZ = 0.22f
  * Земля и спутники на Canvas.
  *  - стартовый экран: Земля вращается, вокруг неё спокойно летит ОДИН спутник;
  *  - linkMode 1 (7 с): спутник обменивается сигналами с поверхностью: конус света, спиральные лучи, волны;
- *  - linkMode 2 (15 с): с Земли взлетают ещё 4 спутника, пятёрка танцует в вихрях, обменивается лучами и возвращается;
+ *  - linkMode 2 (15 с): с Земли взлетают ещё 4 спутника и ТАНЦУЮТ (вальс → «восьмёрки» → разгон по спирали),
+ *    палец ведёт танец (спутники тянутся к нему светящимися лучами, за пальцем летят искры), затем пятёрка
+ *    СТАЛКИВАЕТСЯ (вспышка, ударные волны, обломки, тряска экрана), из плазмы собирается один большой спутник,
+ *    он целится в вашу точку, бьёт лазером, и на точке вырастает флаг страны;
  *  - после ответа Земля поворачивается столицей к нам и приближается до границ страны, на столице стоит флаг.
  */
 @Composable
@@ -632,6 +636,14 @@ private fun SatelliteEarthView(
     val tw = remember { mutableFloatStateOf(0f) }
     val runStart = remember { mutableFloatStateOf(0f) }
 
+    // интерактив шоу: палец ведёт танец спутников, за пальцем летят искры
+    val showOn = rememberUpdatedState(linking && linkMode == 2)
+    val touchRaw = remember { mutableStateOf<Offset?>(null) }
+    val touchSm = remember { mutableStateOf(Offset.Zero) }
+    val touchW = remember { mutableFloatStateOf(0f) }
+    val sparks = remember { ArrayList<FloatArray>() }
+    val dens = LocalContext.current.resources.displayMetrics.density
+
     val orbitSpeed by animateFloatAsState(
         if (linking && linkMode == 1) 0.20f else 1f / 15f, tween(700), label = "orbitSpeed"
     )
@@ -641,10 +653,52 @@ private fun SatelliteEarthView(
 
     LaunchedEffect(Unit) {
         var last = 0L
+        var wasDown = false
         while (true) {
             withFrameNanos { t ->
                 if (last != 0L) {
                     val dt = ((t - last) / 1_000_000_000f).coerceAtMost(0.1f)
+                    // --- палец: плавное следование, вес влияния, искры
+                    val tr = if (showOn.value) touchRaw.value else null
+                    if (tr != null) {
+                        if (!wasDown) {
+                            touchSm.value = tr
+                            // «тап»: взрыв разноцветных искр
+                            for (q in 0 until 18) {
+                                val a = Random.nextFloat() * 2f * PI.toFloat()
+                                val sp = (120f + 260f * Random.nextFloat()) * dens
+                                sparks.add(floatArrayOf(tr.x, tr.y, cos(a) * sp, sin(a) * sp, 1f, Random.nextInt(GPS_SAT_N).toFloat(), 2f + 2f * Random.nextFloat()))
+                            }
+                        } else {
+                            val k = 1f - exp(-dt * 9f)
+                            val cur = touchSm.value
+                            touchSm.value = Offset(cur.x + (tr.x - cur.x) * k, cur.y + (tr.y - cur.y) * k)
+                        }
+                        // шлейф искр за пальцем
+                        for (q in 0 until 2) {
+                            val a = Random.nextFloat() * 2f * PI.toFloat()
+                            val sp = (30f + 110f * Random.nextFloat()) * dens
+                            sparks.add(floatArrayOf(tr.x, tr.y, cos(a) * sp, sin(a) * sp, 1f, Random.nextInt(GPS_SAT_N).toFloat(), 1.6f + 1.8f * Random.nextFloat()))
+                        }
+                        if (sparks.size > 260) sparks.subList(0, sparks.size - 260).clear()
+                    }
+                    wasDown = tr != null
+                    touchW.floatValue += ((if (tr != null) 1f else 0f) - touchW.floatValue) * (1f - exp(-dt * 6f))
+                    var j = sparks.size - 1
+                    while (j >= 0) {
+                        val sp = sparks[j]
+                        sp[4] -= dt / 0.9f
+                        if (sp[4] <= 0f) {
+                            sparks.removeAt(j)
+                        } else {
+                            sp[0] += sp[2] * dt
+                            sp[1] += sp[3] * dt
+                            val damp = (1f - 2.4f * dt).coerceAtLeast(0f)
+                            sp[2] *= damp
+                            sp[3] *= damp
+                        }
+                        j--
+                    }
                     clock.floatValue += dt
                     orbit.floatValue = (orbit.floatValue + dt * speedNow) % 1f
                     spin.floatValue = (spin.floatValue + dt / 42f) % 1f
@@ -672,7 +726,33 @@ private fun SatelliteEarthView(
         }
     }
 
-    Canvas(modifier = modifier) {
+    Canvas(
+        modifier = modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val ch = ev.changes.firstOrNull { it.pressed }
+                    if (ch != null && showOn.value) {
+                        touchRaw.value = ch.position
+                        ev.changes.forEach { it.consume() }
+                    } else {
+                        touchRaw.value = null
+                    }
+                }
+            }
+        }
+    ) {
+        // тряска экрана в момент столкновения
+        val tShow = clock.floatValue - runStart.floatValue
+        var shX = 0f
+        var shY = 0f
+        if (linkMode == 2 && tShow >= GPS_HIT_T && tShow < GPS_HIT_T + 0.8f) {
+            val kq = 1f - (tShow - GPS_HIT_T) / 0.8f
+            val amp = 9.dp.toPx() * kq * kq
+            shX = amp * sin(tShow * 83f)
+            shY = amp * cos(tShow * 71f)
+        }
+        translate(shX, shY) {
         drawSpace(
             orbit = orbit.floatValue,
             spinDeg = spin.floatValue * 360f,
@@ -694,8 +774,12 @@ private fun SatelliteEarthView(
             flagScale = flagScale(),
             flagPaint = flagPaint,
             stars = stars,
-            geo = geo
+            geo = geo,
+            touch = if (touchW.floatValue > 0.01f) touchSm.value else null,
+            touchW = touchW.floatValue,
+            sparks = sparks
         )
+        }
     }
 }
 
@@ -733,34 +817,57 @@ private fun gpsOrbitOf(i: Int, orbit: Float): GpsV3 = gpsOrbitShape(i, (orbit + 
 /** Точка, где пятёрка собирается в один большой спутник (над Землёй, чуть к зрителю). */
 private val GPS_MERGE = GpsV3(0f, -0.95f, 0.5f)
 
+/** Секунда шоу, на которой пятёрка спутников сталкивается (совпадает с «бумом» в playGpsExchange2). */
+private const val GPS_HIT_T = 6.0f
+
 /** Момент появления спутника 2–5 в шоу (вспышка-«телепорт» на своей орбите). */
 private fun gpsAppearT(i: Int): Float = 0.15f + 0.4f * (i - 1)
 
 /**
  * Спутник i на секунде t шоу (t < 0 — шоу нет, летит только главный по спокойной орбите).
- * Шоу (15 с): 0–2 с — спутники появляются на своих орбитах; 2–3.6 с — пятёрка идёт по разным орбитам;
- * 3.6–6 с — спутники строем сходятся над Землёй; 6 с — слияние в один большой спутник;
- * 7–9 с — зарядка; 9–11 с — лазер до точки на Земле и флаг; 11.4–14.8 с — большой спутник уменьшается
- * и возвращается на спокойную орбиту.
+ * fx, fy — смещение центра танца за пальцем (в радиусах Земли).
+ *
+ * Шоу (15 с):
+ *  0–2 с — спутники 2–5 по очереди вспыхивают на своих орбитах;
+ *  2–3.2 с — «вальс»: пятёрка уходит с орбит на кольцо над Землёй и кружится, дыша радиусом;
+ *  3.2–4.7 с — «восьмёрки»: каждый рисует лемнискату со своим сдвигом, спутники проходят друг перед другом;
+ *  4.7–6 с — разгон: по сужающейся спирали с нарастающей скоростью все летят в одну точку;
+ *  6 с — СТОЛКНОВЕНИЕ (вспышка, ударные волны, обломки), 6–6.75 с — плазменное ядро;
+ *  6.75–8 с — из плазмы собирается один большой спутник; 7–9 с зарядка; 9–11 с лазер до точки на Земле и флаг;
+ *  11.4–14.8 с — большой спутник уменьшается и возвращается на спокойную орбиту.
  */
-private fun gpsSatRaw(i: Int, orbit: Float, t: Float): GpsSat {
+private fun gpsSatRaw(i: Int, orbit: Float, t: Float, fx: Float, fy: Float): GpsSat {
     val o = gpsOrbitOf(i, orbit)
     var v = o
     var wgt = 0f
     var sc = 1f
     var up = 0f
     if (t >= 0f) {
-        val wc = gpsSmooth((t - 3.6f) / 2.6f)
-        val wz = gpsSmooth(min(1f, wc * 2.6f))
-        val th = 2f * PI.toFloat() * i / 5f + 0.9f * t
-        val rho = 0.78f * (1f - gpsSmooth((t - 4.9f) / 1.4f))
         val m = GPS_MERGE
-        val fx = m.x + rho * cos(th)
-        val fy = m.y + rho * 0.8f * sin(th)
-        val fz = m.z + 0.15f * cos(th)
-        var vx = o.x + (fx - o.x) * wc
-        var vy = o.y + (fy - o.y) * wc
-        var vz = o.z + (fz - o.z) * wz
+        val twoPi = 2f * PI.toFloat()
+        val wc = gpsSmooth((t - 2.0f) / 1.2f)
+        val wz = gpsSmooth((t - 2.0f) / 1.0f)
+        val ph = twoPi * i / 5f
+        // угол: ровный вальс, затем разгон перед столкновением
+        val acc = max(0f, t - 4.4f)
+        val th = ph + 1.5f * (t - 2.0f) + 2.2f * acc * acc
+        // форма: круг -> «восьмёрка» -> сужающаяся спираль
+        val mor = gpsSmooth((t - 3.2f) / 0.8f) * (1f - gpsSmooth((t - 4.7f) / 0.7f))
+        val inP = ((t - 4.7f) / 1.3f).coerceIn(0f, 1f)
+        val rho = (0.80f + 0.10f * sin(2.6f * t)) * (1f - inP * inP)
+        val rx = rho * (cos(th) + (1.15f * sin(th) - cos(th)) * mor)
+        val ry = rho * 0.85f * (sin(th) + (1.15f * sin(th) * cos(th) - sin(th)) * mor)
+        val rz = 0.45f * sin(th) * min(1f, rho / 0.8f)
+        // палец ведёт центр танца (только во время танца)
+        val fk = gpsSmooth((t - 2.2f) / 0.6f) * (1f - gpsSmooth((t - 4.9f) / 0.6f))
+        val tx = m.x + fx * fk + rx
+        val ty = m.y + fy * fk + ry
+        val tz = m.z + rz
+        var vx = o.x + (tx - o.x) * wc
+        var vy = o.y + (ty - o.y) * wc
+        var vz = o.z + (tz - o.z) * wz
+        // перед ударом спутники чуть раздуваются, после удара всё сбрасывается
+        val pre = 1f + 0.3f * inP * inP * (1f - gpsSmooth((t - (GPS_HIT_T - 0.02f)) / 0.04f))
         if (i == 0) {
             val wb = gpsSmooth((t - 11.4f) / 3.4f)
             // лёгкое парение большого спутника, пока он стоит над Землёй
@@ -768,16 +875,17 @@ private fun gpsSatRaw(i: Int, orbit: Float, t: Float): GpsSat {
             vx += (o.x - vx) * wb
             vy += (o.y - vy) * wb
             vz += (o.z - vz) * wb
-            val grow = gpsSmooth((t - 6.0f) / 0.7f) * (1f - gpsSmooth((t - 11.6f) / 3.0f))
-            sc = 1f + 1.3f * grow
+            val grow = gpsSmooth((t - 6.6f) / 1.0f) * (1f - gpsSmooth((t - 11.6f) / 3.0f))
+            sc = pre * (1f + 1.3f * grow)
             wgt = gpsSmooth((t - 0.3f) / 0.8f) * (1f - gpsSmooth((t - 13.4f) / 1.6f))
             up = 1f
         } else {
             val ap = gpsSmooth((t - gpsAppearT(i)) / 0.7f)
-            val gone = gpsSmooth((t - 5.95f) / 0.45f)
+            // в момент удара спутники 2–5 «входят» в точку столкновения и исчезают под вспышкой
+            val gone = gpsSmooth((t - (GPS_HIT_T - 0.03f)) / 0.08f)
             up = ap
             wgt = ap * (1f - gone)
-            sc = (0.3f + 0.7f * ap) * (1f - 0.75f * gone)
+            sc = pre * (0.3f + 0.7f * ap) * (1f - 0.75f * gone)
         }
         v = GpsV3(vx, vy, vz)
     }
@@ -787,9 +895,9 @@ private fun gpsSatRaw(i: Int, orbit: Float, t: Float): GpsSat {
     return GpsSat(v, vis, sc, 0f, wgt, up)
 }
 
-private fun gpsSatAt(i: Int, orbit: Float, t: Float): GpsSat {
-    val a = gpsSatRaw(i, orbit, t)
-    val b = gpsSatRaw(i, orbit + 0.004f, if (t < 0f) t else t + 0.04f)
+private fun gpsSatAt(i: Int, orbit: Float, t: Float, fx: Float, fy: Float): GpsSat {
+    val a = gpsSatRaw(i, orbit, t, fx, fy)
+    val b = gpsSatRaw(i, orbit + 0.004f, if (t < 0f) t else t + 0.04f, fx, fy)
     val dx = b.v.x - a.v.x
     val dy = b.v.y - a.v.y
     val roll = if (abs(dx) + abs(dy) < 1e-5f) 0f else atan2(dy, dx) / GPS_DEG
@@ -802,14 +910,21 @@ private fun gpsSatAt(i: Int, orbit: Float, t: Float): GpsSat {
  * Большой «объёмный» спутник: золотой корпус с фольгой и бликом, две панели солнечных батарей
  * с перспективой, сеткой и бегущим бликом, тарелка антенны, светящееся ядро и звёздный блеск.
  */
-private fun DrawScope.drawGpsSatellite(p: Offset, sz: Float, rollDeg: Float, glow: Float, tw: Float, accent: Color) {
+private fun DrawScope.drawGpsSatellite(
+    p: Offset, sz: Float, rollDeg: Float, glow: Float, tw: Float, accent: Color, build: Float = 1f
+) {
+    if (build < 0.01f) return
     val u = 1.dp.toPx()
+    // сборка: корпус вырастает, затем раскладываются панели солнечных батарей
+    val bk = gpsSmooth(build)
+    val gs = 0.4f + 0.6f * gpsSmooth(build / 0.6f)
+    val pb = gpsSmooth((build - 0.3f) / 0.7f)
     val gold = Color(0xFFFFC857)
     val pulse = 0.5f + 0.5f * sin(tw * 2f * PI.toFloat())
     // объёмное свечение вокруг
     drawCircle(
         Brush.radialGradient(
-            listOf(accent.copy(alpha = 0.20f + 0.38f * glow), Color.Transparent),
+            listOf(accent.copy(alpha = (0.20f + 0.38f * glow) * bk), Color.Transparent),
             center = p,
             radius = sz * 3.6f
         ),
@@ -818,18 +933,20 @@ private fun DrawScope.drawGpsSatellite(p: Offset, sz: Float, rollDeg: Float, glo
     )
     // тонкое пульсирующее кольцо-аура
     drawCircle(
-        accent.copy(alpha = (0.10f + 0.30f * glow) * (0.6f + 0.4f * pulse)),
+        accent.copy(alpha = (0.10f + 0.30f * glow) * (0.6f + 0.4f * pulse) * bk),
         sz * (1.9f + 0.25f * pulse),
         p,
         style = Stroke(1.2f * u)
     )
+    withTransform({ scale(gs, gs, p) }) {
     rotate(rollDeg, pivot = p) {
-        val pw = sz * 1.45f
+        val pw = sz * 1.45f * pb
         val ph = sz * 1.0f
         val gap = sz * 0.62f
         // стойки панелей
         drawLine(Color(0xFFB8C4D4), Offset(p.x - gap - 1f * u, p.y), Offset(p.x + gap + 1f * u, p.y), 2.2f * u)
         for (s in intArrayOf(-1, 1)) {
+            if (pb < 0.03f) continue
             val x0 = if (s < 0) p.x - gap - pw else p.x + gap
             val outerH = ph * 0.80f
             // перспективная трапеция: внешний край ниже и короче
@@ -980,6 +1097,7 @@ private fun DrawScope.drawGpsSatellite(p: Offset, sz: Float, rollDeg: Float, glo
         drawLine(Color(0xFFB8C4D4), Offset(p.x, p.y + bh / 2f), tip, 1.3f * u)
         val blink = 0.5f + 0.5f * sin(tw * 4f * PI.toFloat())
         drawCircle(Color(0xFFFF5A5A).copy(alpha = 0.35f + 0.65f * blink), 1.8f * u, tip)
+    }
     }
     // звёздный блеск на корпусе
     val sp = Offset(p.x - sz * 0.25f, p.y - sz * 0.25f)
@@ -1225,6 +1343,188 @@ private fun DrawScope.drawFlare(p: Offset, size: Float, col: Color, alpha: Float
     drawCircle(Color.White.copy(alpha = alpha), 2.2f * u, p)
 }
 
+/**
+ * Столкновение пятёрки спутников в точке [cc] и рождение одного большого.
+ *  t в [HIT-1.6, HIT): накопление — сходящиеся кольца и растущее свечение;
+ *  HIT: ослепляющая вспышка, пять ударных волн, град обломков (панели, куски корпуса, искры);
+ *  HIT+0..0.75: плазменное ядро — пять цветов закручиваются, бьют молнии;
+ *  HIT+0.75..: ядро схлопывается в точку, вспыхивает крест, детали-лучи слетаются к центру,
+ *  и спутник «собирается» (его корпус и панели рисует drawGpsSatellite с параметром build).
+ * [k] — общая яркость (0..1).
+ */
+private fun DrawScope.drawCollision(cc: Offset, r0: Float, t: Float, clock: Float, k: Float) {
+    if (k < 0.01f) return
+    val u = 1.dp.toPx()
+    val twoPi = 2f * PI.toFloat()
+    val hit = GPS_HIT_T
+
+    // 1. накопление энергии перед ударом
+    val pre = (t - (hit - 1.6f)) / 1.6f
+    if (pre in 0f..1f) {
+        val e = gpsSmooth(pre)
+        for (j in 0..3) {
+            val ph = (pre * 1.6f + j / 4f) % 1f
+            val rr = r0 * (1.1f * (1f - ph) + 0.08f)
+            drawCircle(GPS_SAT_COLORS[j % GPS_SAT_N].copy(alpha = ((0.15f + 0.6f * ph) * e * k).coerceIn(0f, 1f)), rr, cc, style = Stroke(1.6f * u))
+        }
+        val gr = r0 * (0.12f + 0.45f * e)
+        drawCircle(
+            Brush.radialGradient(
+                listOf(Color.White.copy(alpha = 0.55f * e * k), GPS_VIOLET.copy(alpha = 0.35f * e * k), Color.Transparent),
+                center = cc, radius = gr
+            ),
+            radius = gr, center = cc
+        )
+    }
+
+    val tc = t - hit
+    if (tc < 0f || tc > 2.6f) return
+
+    // 2. вспышка и ударные волны
+    val fl = (1f - tc / 0.35f).coerceIn(0f, 1f)
+    if (fl > 0f) {
+        drawRect(
+            Color.White.copy(alpha = 0.50f * fl * fl * k),
+            Offset(-40f * u, -40f * u),
+            Size(size.width + 80f * u, size.height + 80f * u)
+        )
+    }
+    if (tc < 0.8f) {
+        val g = 1f - tc / 0.8f
+        val flr = r0 * (0.5f + 1.4f * (tc / 0.6f).coerceIn(0f, 1f))
+        drawCircle(
+            Brush.radialGradient(
+                listOf(Color.White.copy(alpha = 0.95f * g * k), GPS_CYAN.copy(alpha = 0.45f * g * k), Color.Transparent),
+                center = cc, radius = flr
+            ),
+            radius = flr, center = cc
+        )
+    }
+    for (j in 0 until GPS_SAT_N) {
+        val d = tc - 0.06f * j
+        if (d < 0f || d > 1.1f) continue
+        val p = d / 1.1f
+        val e = 1f - (1f - p) * (1f - p)
+        val a = (1f - p) * (1f - p)
+        val rr = r0 * (0.1f + 1.7f * e)
+        drawCircle(GPS_SAT_COLORS[j].copy(alpha = 0.25f * a * k), rr, cc, style = Stroke((10f * (1f - p) + 2f) * u))
+        drawCircle(GPS_SAT_COLORS[j].copy(alpha = 0.95f * a * k), rr, cc, style = Stroke((2.4f * (1f - p) + 0.6f) * u))
+    }
+
+    // 3. обломки: куски панелей и корпуса + искры разлетаются, быстро тормозят и чуть падают
+    if (tc < 1.6f) {
+        val life = 1f - tc / 1.6f
+        for (j in 0 until 34) {
+            val ang = gpsHash(j, 3) * twoPi
+            val spd = 0.55f + 1.5f * gpsHash(j, 7)
+            val dist = r0 * spd * (1f - exp(-3f * tc)) / 3f * 2.2f
+            val px = cc.x + cos(ang) * dist
+            val py = cc.y + sin(ang) * dist + r0 * 0.25f * tc * tc
+            val col = GPS_SAT_COLORS[j % GPS_SAT_N]
+            drawLine(
+                col.copy(alpha = 0.5f * life * k),
+                Offset(px, py),
+                Offset(px - cos(ang) * dist * 0.22f, py - sin(ang) * dist * 0.22f),
+                1.6f * u
+            )
+            val rot = gpsHash(j, 11) * 360f + tc * (200f + 300f * gpsHash(j, 5)) * (if (j % 2 == 0) 1f else -1f)
+            val sz = (2.0f + 3.2f * gpsHash(j, 13)) * u
+            val pc = Offset(px, py)
+            when (j % 3) {
+                0 -> rotate(rot, pivot = pc) {
+                    drawRect(Color(0xFF2E80DA).copy(alpha = life * k), Offset(px - sz, py - sz * 0.6f), Size(sz * 2f, sz * 1.2f))
+                    drawRect(Color.White.copy(alpha = 0.6f * life * k), Offset(px - sz, py - sz * 0.6f), Size(sz * 2f, sz * 1.2f), style = Stroke(0.8f * u))
+                }
+                1 -> rotate(rot, pivot = pc) {
+                    drawRect(Color(0xFFFFC857).copy(alpha = life * k), Offset(px - sz * 0.8f, py - sz * 0.8f), Size(sz * 1.6f, sz * 1.6f))
+                }
+                else -> {
+                    drawCircle(col.copy(alpha = 0.35f * life * k), sz * 1.8f, pc)
+                    drawCircle(Color.White.copy(alpha = 0.9f * life * k), sz * 0.6f, pc)
+                }
+            }
+        }
+        for (j in 34 until 90) {
+            val ang = gpsHash(j, 3) * twoPi
+            val spd = 0.9f + 2.2f * gpsHash(j, 7)
+            val dist = r0 * spd * (1f - exp(-4f * tc)) / 4f * 2.2f
+            val pc = Offset(cc.x + cos(ang) * dist, cc.y + sin(ang) * dist)
+            val a = (1f - tc / 1.0f).coerceIn(0f, 1f)
+            if (a > 0f) {
+                drawCircle(GPS_SAT_COLORS[j % GPS_SAT_N].copy(alpha = 0.35f * a * k), 3f * u, pc)
+                drawCircle(Color.White.copy(alpha = 0.9f * a * k), 1.1f * u, pc)
+            }
+        }
+    }
+
+    // 4. плазменное ядро: пять цветов закручиваются, бьют молнии
+    val coreK = gpsSmooth(tc / 0.12f) * (1f - gpsSmooth((tc - 0.75f) / 0.25f))
+    if (coreK > 0.01f) {
+        val pul = 0.5f + 0.5f * sin(clock * 22f)
+        val cr = r0 * (0.16f + 0.05f * pul) * (1f - 0.35f * gpsSmooth((tc - 0.5f) / 0.25f))
+        drawCircle(
+            Brush.radialGradient(
+                listOf(Color.White.copy(alpha = k * coreK), GPS_VIOLET.copy(alpha = 0.8f * coreK * k), Color.Transparent),
+                center = cc, radius = cr * 2.6f
+            ),
+            radius = cr * 2.6f, center = cc
+        )
+        for (j in 0 until GPS_SAT_N) {
+            val ang = twoPi * j / GPS_SAT_N + clock * 9f
+            val rr = cr * (1.6f + 0.5f * sin(clock * 5f + j))
+            val q = Offset(cc.x + cos(ang) * rr, cc.y + sin(ang) * rr * 0.8f)
+            drawCircle(GPS_SAT_COLORS[j].copy(alpha = 0.35f * coreK * k), 7f * u, q)
+            drawCircle(GPS_SAT_COLORS[j].copy(alpha = 0.95f * coreK * k), 3f * u, q)
+        }
+        val seed = floor(clock * 18f).toInt()
+        for (j in 0 until 6) {
+            val ang = twoPi * gpsHash(j, seed)
+            val len = r0 * (0.55f + 0.5f * gpsHash(j + 10, seed))
+            var prev = cc
+            val segs = 6
+            for (sg in 1..segs) {
+                val f = sg / segs.toFloat()
+                val off = (gpsHash(j * 7 + sg, seed) - 0.5f) * r0 * 0.28f * f
+                val bx = cc.x + cos(ang) * len * f
+                val by = cc.y + sin(ang) * len * f
+                val q = Offset(bx - sin(ang) * off, by + cos(ang) * off)
+                drawLine(GPS_CYAN.copy(alpha = 0.35f * coreK * k), prev, q, 5f * u)
+                drawLine(Color.White.copy(alpha = 0.9f * coreK * k * (1f - 0.5f * f)), prev, q, 1.5f * u)
+                prev = q
+            }
+        }
+    }
+
+    // 5. превращение: схлопывание в точку, вспышка-крест, детали слетаются, золотое кольцо рождения
+    val bt = (tc - 0.75f) / 0.5f
+    if (bt in 0f..1f) {
+        val e = sin(PI.toFloat() * bt)
+        val cl = r0 * 0.7f * e
+        drawLine(Color.White.copy(alpha = 0.9f * e * k), Offset(cc.x - cl, cc.y), Offset(cc.x + cl, cc.y), 2f * u)
+        drawLine(Color.White.copy(alpha = 0.9f * e * k), Offset(cc.x, cc.y - cl), Offset(cc.x, cc.y + cl), 2f * u)
+        drawCircle(Color.White.copy(alpha = 0.9f * e * k), r0 * 0.08f * (1f + e), cc)
+    }
+    val at = (tc - 0.75f) / 1.2f
+    if (at in 0f..1f) {
+        for (j in 0 until 14) {
+            val ang = twoPi * j / 14f + gpsHash(j, 21)
+            val pj = (at * 1.4f - gpsHash(j, 2) * 0.4f).coerceIn(0f, 1f)
+            val rr = r0 * (1.1f * (1f - pj) + 0.05f)
+            val a = sin(PI.toFloat() * pj) * k
+            val col = GPS_SAT_COLORS[j % GPS_SAT_N]
+            val q = Offset(cc.x + cos(ang) * rr, cc.y + sin(ang) * rr)
+            val q2 = Offset(cc.x + cos(ang) * (rr + r0 * 0.12f), cc.y + sin(ang) * (rr + r0 * 0.12f))
+            drawLine(col.copy(alpha = 0.8f * a), q, q2, 2f * u)
+            drawCircle(Color.White.copy(alpha = a), 1.6f * u, q)
+        }
+    }
+    val rt = (tc - 1.7f) / 0.8f
+    if (rt in 0f..1f) {
+        val a = (1f - rt) * k
+        drawCircle(GPS_GOLD.copy(alpha = 0.9f * a), r0 * (0.2f + 0.9f * rt), cc, style = Stroke(2.4f * u * (1f - rt) + 0.7f * u))
+    }
+}
+
 // ---------------------------------------------------------------- вся сцена
 
 private fun DrawScope.drawSpace(
@@ -1248,7 +1548,10 @@ private fun DrawScope.drawSpace(
     flagScale: Float,
     flagPaint: android.graphics.Paint,
     stars: List<FloatArray>,
-    geo: GpsGeoData?
+    geo: GpsGeoData?,
+    touch: Offset?,
+    touchW: Float,
+    sparks: List<FloatArray>
 ) {
     val u = 1.dp.toPx()
     val w = size.width
@@ -1297,7 +1600,21 @@ private fun DrawScope.drawSpace(
 
     // спутники (в системе координат базовой Земли)
     val showT = if (mode == 2) t else -1f
-    val sats = List(GPS_SAT_N) { gpsSatAt(it, orbit, showT) }
+    // палец ведёт танец: центр танца смещается к пальцу (не дальше радиуса Земли от точки сбора)
+    var fOx = 0f
+    var fOy = 0f
+    if (mode == 2 && touch != null && touchW > 0.01f) {
+        var dx = (touch.x - c0.x) / r0 - GPS_MERGE.x
+        var dy = (touch.y - c0.y) / r0 - GPS_MERGE.y
+        val dl = sqrt(dx * dx + dy * dy)
+        if (dl > 1f) {
+            dx /= dl
+            dy /= dl
+        }
+        fOx = dx * touchW
+        fOy = dy * touchW
+    }
+    val sats = List(GPS_SAT_N) { gpsSatAt(it, orbit, showT, fOx, fOy) }
     val satK = 1f - gpsSmooth(zoomT * 3f)
     val alive = sats.withIndex().filter { (i, s) -> (i == 0 || s.wgt > 0.004f) }
     // мягкое «ограничение» траекторий: спутники всегда остаются внутри экрана и не уходят за край
@@ -1349,8 +1666,11 @@ private fun DrawScope.drawSpace(
 
     // вихревые шлейфы спутников в шоу: прямая светящаяся нить и две закрученные спиралью пряди
     if (mode == 2 && satK > 0.05f && t > 0f && t < 15.6f) {
+        // после удара шлейфы гаснут, к возвращению на орбиту — снова появляются
+        val trailK = ((1f - gpsSmooth((t - GPS_HIT_T) / 0.3f)) + gpsSmooth((t - 11.6f) / 1.2f)).coerceIn(0f, 1f)
         for ((i, s) in alive) {
-            if (s.wgt < 0.03f) continue
+            val wt = s.wgt * trailK
+            if (wt < 0.03f) continue
             val col = GPS_SAT_COLORS[i]
             val col2 = GPS_SAT_COLORS[(i + 2) % GPS_SAT_N]
             val n = 24
@@ -1359,7 +1679,7 @@ private fun DrawScope.drawSpace(
             pts.add(screen(s.v))
             oks[0] = s.vis
             for (k in 1..n) {
-                val q = gpsSatRaw(i, orbit, t - k * 0.05f)
+                val q = gpsSatRaw(i, orbit, t - k * 0.05f, fOx, fOy)
                 pts.add(screen(q.v))
                 oks[k] = q.vis
             }
@@ -1380,21 +1700,37 @@ private fun DrawScope.drawSpace(
                 val nx = -dy / l
                 val ny = dx / l
                 // прямая нить
-                drawLine(col.copy(alpha = 0.22f * f * s.wgt), a0, b0, 6f * u * f * satK)
-                drawLine(Color.White.copy(alpha = 0.55f * f * s.wgt), a0, b0, 1.6f * u * f * satK)
+                drawLine(col.copy(alpha = 0.22f * f * wt), a0, b0, 6f * u * f * satK)
+                drawLine(Color.White.copy(alpha = 0.55f * f * wt), a0, b0, 1.6f * u * f * satK)
                 // спираль: амплитуда растёт от спутника и гаснет к хвосту
-                val amp = 11f * u * sin(PI.toFloat() * k / (n + 1f)) * satK * (0.6f + 0.4f * s.wgt)
+                val amp = 11f * u * sin(PI.toFloat() * k / (n + 1f)) * satK * (0.6f + 0.4f * wt)
                 val o = amp * sin(k * 0.80f - clock * 9f + i * 1.7f)
                 val q1 = Offset(b0.x + nx * o, b0.y + ny * o)
                 val q2 = Offset(b0.x - nx * o, b0.y - ny * o)
                 if (k > 1) {
-                    drawLine(col.copy(alpha = 0.85f * f * s.wgt), h1, q1, 2.0f * u * f * satK)
-                    drawLine(col2.copy(alpha = 0.75f * f * s.wgt), h2, q2, 1.6f * u * f * satK)
+                    drawLine(col.copy(alpha = 0.85f * f * wt), h1, q1, 2.0f * u * f * satK)
+                    drawLine(col2.copy(alpha = 0.75f * f * wt), h2, q2, 1.6f * u * f * satK)
                 }
                 h1 = q1
                 h2 = q2
             }
         }
+    }
+
+    // интерактив: от пальца к близким спутникам тянутся светящиеся спиральные лучи
+    if (mode == 2 && touch != null && touchW > 0.02f && satK > 0.05f && t > 1.0f && t < 5.8f) {
+        val range = r0 * 1.5f
+        for ((i, s) in alive) {
+            if (s.wgt < 0.3f || !s.vis) continue
+            val sp = screen(s.v)
+            val d = hypot(sp.x - touch.x, sp.y - touch.y)
+            if (d < range) {
+                val a = (1f - d / range) * touchW
+                drawHelixBeam(touch, sp, clock + i, 4f * u, GPS_SAT_COLORS[i], Color.White, 0.85f * a)
+            }
+        }
+        drawCircle(GPS_CYAN.copy(alpha = 0.25f * touchW), 22f * u, touch, style = Stroke(5f * u))
+        drawCircle(Color.White.copy(alpha = 0.55f * touchW), 14f * u, touch, style = Stroke(1.4f * u))
     }
 
     // сигналы
@@ -1492,23 +1828,10 @@ private fun DrawScope.drawSpace(
                     drawPacket(gpsLerp(g.o, pos[si], ph), g.o, col, 0.8f * upW)
                 }
             }
-            // ---- слияние пятёрки в один большой спутник
+            // ---- столкновение пятёрки и рождение одного большого спутника
             val cc = pos[0]
             val bigSz = r0 * GPS_SAT_SZ * 2.3f
-            val mf = (t - 6.0f) / 1.3f
-            if (mf in 0f..1f) {
-                val fl = sin(PI.toFloat() * mf)
-                drawCircle(
-                    Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.85f * fl), GPS_CYAN.copy(alpha = 0.35f * fl), Color.Transparent),
-                        center = cc, radius = r0 * 1.1f
-                    ),
-                    radius = r0 * 1.1f, center = cc
-                )
-                drawCircle(GPS_CYAN.copy(alpha = 0.8f * (1f - mf)), r0 * (0.15f + 0.9f * mf), cc, style = Stroke(3f * u * (1f - mf) + 0.8f * u))
-                drawCircle(GPS_PINK.copy(alpha = 0.6f * (1f - mf)), r0 * (0.10f + 0.65f * mf), cc, style = Stroke(2f * u * (1f - mf) + 0.6f * u))
-                drawVortex(cc, r0 * 0.2f, r0 * 0.9f, clock * 2f, GPS_VIOLET, GPS_GOLD, 5, 1f, 0.8f * fl)
-            }
+            drawCollision(cc, r0, t, clock, sg)
 
             // ---- зарядка: кольца стягиваются к излучателю большого спутника
             val emit = Offset(cc.x, cc.y + bigSz * 1.15f)
@@ -1532,6 +1855,22 @@ private fun DrawScope.drawSpace(
             val tp = tgtP?.o ?: c0
             val prog = gpsSmooth((t - 9.0f) / 0.7f)
             val beamA = gpsSmooth((t - 8.95f) / 0.15f) * (1f - gpsSmooth((t - 10.9f) / 0.7f)) * sg
+            // прицел: золотые скобки сходятся на вашей точке, затем бьёт лазер
+            val rtT = (t - 8.2f) / 1.5f
+            if (rtT in 0f..1f && tgtP != null) {
+                val ra = sin(PI.toFloat() * rtT) * sg
+                val rr = r0 * (0.55f * (1f - gpsSmooth(rtT)) + 0.10f)
+                drawCircle(GPS_GOLD.copy(alpha = 0.9f * ra), rr, tp, style = Stroke(1.6f * u))
+                for (q in 0 until 4) {
+                    val a = twoPi * q / 4f + rtT * 3f
+                    drawLine(
+                        GPS_GOLD.copy(alpha = 0.9f * ra),
+                        Offset(tp.x + cos(a) * rr * 0.7f, tp.y + sin(a) * rr * 0.7f),
+                        Offset(tp.x + cos(a) * rr * 1.3f, tp.y + sin(a) * rr * 1.3f),
+                        1.8f * u
+                    )
+                }
+            }
             if (beamA > 0.01f) drawLaser(emit, tp, prog, clock, beamA)
             val ia = gpsSmooth((t - 9.6f) / 0.25f) * (1f - gpsSmooth((t - 11.8f) / 1.2f)) * sg
             if (ia > 0.01f) {
@@ -1571,18 +1910,32 @@ private fun DrawScope.drawSpace(
     // спутники поверх: сначала дальние, затем ближние
     if (satK > 0.05f) {
         for ((i, s) in alive.sortedBy { it.value.v.z }) {
+            // пока на месте спутника бушует плазма, самого спутника не видно; затем он собирается
+            if (mode == 2 && i == 0 && showT >= GPS_HIT_T - 0.02f && showT < GPS_HIT_T + 0.75f) continue
+            val build = if (mode == 2 && i == 0 && showT >= GPS_HIT_T - 0.02f && showT < GPS_HIT_T + 2.0f)
+                gpsSmooth((showT - (GPS_HIT_T + 0.75f)) / 1.2f) else 1f
             val hidden = !s.vis && s.v.z < 0f
             val szS = r0 * GPS_SAT_SZ * s.sc * satK * (if (hidden) 0.85f else 1f)
             if (hidden) {
                 // за Землёй спутник не исчезает: он просвечивает приглушённо
                 val layerPaint = androidx.compose.ui.graphics.Paint().apply { alpha = 0.42f }
                 drawContext.canvas.saveLayer(Rect(0f, 0f, size.width, size.height), layerPaint)
-                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
+                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i], build)
                 drawContext.canvas.restore()
             } else {
-                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i])
+                drawGpsSatellite(screen(s.v), szS, s.roll * 0.2f, glowOn, tw + i * 0.31f, GPS_SAT_COLORS[i], build)
             }
         }
+    }
+
+    // искры от пальца
+    for (sp in sparks) {
+        val life = sp[4].coerceIn(0f, 1f)
+        val col = GPS_SAT_COLORS[sp[5].toInt().coerceIn(0, GPS_SAT_N - 1)]
+        val rad = sp[6] * u * (0.5f + 0.5f * life)
+        val pc = Offset(sp[0], sp[1])
+        drawCircle(col.copy(alpha = 0.35f * life), rad * 2.6f, pc)
+        drawCircle(Color.White.copy(alpha = 0.9f * life), rad * 0.7f, pc)
     }
 }
 
