@@ -202,6 +202,8 @@ private fun GpsContent() {
     // 1 — первый обмен сигналами (7 с), 2 — большое шоу «триангуляция» (25 с)
     var linkMode by remember { mutableIntStateOf(1) }
     var phase by remember { mutableStateOf(GpsPhase.START) }
+    // 1 — первое определение: один спутник без станции; 2 — после определения: станция (Stage 40 добавит трёх спутников)
+    var scenario by remember { mutableIntStateOf(1) }
     var revealCount by remember { mutableIntStateOf(0) }
     var markerOn by remember { mutableStateOf(false) }
     var panelVisible by remember { mutableStateOf(false) }
@@ -424,6 +426,7 @@ private fun GpsContent() {
         panelVisible = false
         delay(500)
         phase = GpsPhase.REPEAT
+        scenario = 2
         val j3 = launch { zoomT.animateTo(0f, tween(1600, easing = FastOutSlowInEasing)) }
         val j4 = launch { lockT.animateTo(0f, tween(1900, easing = FastOutSlowInEasing)) }
         j3.join()
@@ -474,6 +477,7 @@ private fun GpsContent() {
             SatelliteEarthView(
                 linking = linking,
                 linkMode = linkMode,
+                scenario = scenario,
                 runId = attempt,
                 shift = { shiftState.value },
                 lockT = { lockT.value },
@@ -654,6 +658,7 @@ private const val GPS_SAT_SZ = 0.20f
 private fun SatelliteEarthView(
     linking: Boolean,
     linkMode: Int,
+    scenario: Int,
     runId: Int,
     shift: () -> Float,
     lockT: () -> Float,
@@ -679,7 +684,13 @@ private fun SatelliteEarthView(
     val tw = remember { mutableFloatStateOf(0f) }
     val runStart = remember { mutableFloatStateOf(0f) }
     // 0 — спутник стоит на станции, 1 — вылетел и работает; плавно меняется при вылете и возвращении на базу
-    val away = remember { mutableFloatStateOf(0f) }
+    // в сценарии 1 станции нет: спутник сразу на орбите (away = 1)
+    val away = remember { mutableFloatStateOf(1f) }
+    // 1 — орбита над диском Земли (сценарий 1), 0 — прежняя орбита (сценарий 2); меняется плавно
+    val above = remember { mutableFloatStateOf(1f) }
+    // видимость станции: 0 — нет (сценарий 1), 1 — есть (сценарий 2)
+    val stationK = remember { mutableFloatStateOf(0f) }
+    val scenarioNow by rememberUpdatedState(scenario)
     // часы шоу (секунды) и поворот Земли к вашей точке (0..1): шоу не идёт к лазеру, пока координат нет
     val showT = remember { mutableFloatStateOf(0f) }
     val lockV = remember { mutableFloatStateOf(0f) }
@@ -744,9 +755,13 @@ private fun SatelliteEarthView(
                     showT.floatValue = st
                     val ts = st
                     // вылет со станции в начале; возвращение на базу, когда сигнал закончился (в шоу — за 1.8 с до конца)
-                    val wantAway = linkingNow && !(modeNow == 2 && ts > 23.2f)
+                    val wantAway = scenarioNow == 1 || (linkingNow && !(modeNow == 2 && ts > 23.2f))
                     away.floatValue = if (wantAway) min(1f, away.floatValue + dt / 2.0f)
                     else max(0f, away.floatValue - dt / 1.7f)
+                    above.floatValue = if (scenarioNow == 1) min(1f, above.floatValue + dt / 1.7f)
+                    else max(0f, above.floatValue - dt / 1.7f)
+                    stationK.floatValue = if (scenarioNow == 1) max(0f, stationK.floatValue - dt / 0.6f)
+                    else min(1f, stationK.floatValue + dt / 1.4f)
                     val spinRate = if (modeNow == 2 && ts >= 0f) {
                         0.55f + 2.6f * gpsSmooth((ts - 0.2f) / 1.5f) * (1f - gpsSmooth((ts - 21.5f) / 2.5f))
                     } else if (linkingNow) 1.3f else 0.55f
@@ -785,11 +800,11 @@ private fun SatelliteEarthView(
     }
 
     Box(modifier = modifier) {
-    if (GPS_STATION_3D) {
+    if (GPS_STATION_3D && scenario == 2) {
         StationView3D(
             clock = { clock.floatValue },
             beacon = { gpsSmooth(away.floatValue) },
-            alpha = { 1f - gpsSmooth(zoomT() * 2.5f) },
+            alpha = { stationK.floatValue * (1f - gpsSmooth(zoomT() * 2.5f)) },
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -857,7 +872,9 @@ private fun SatelliteEarthView(
                 sat = style,
                 orbitRate = speedNow,
                 away = away.floatValue,
-                showLockV = lockV.floatValue
+                showLockV = lockV.floatValue,
+                above = above.floatValue,
+                stationK = stationK.floatValue
             )
         }
     }
@@ -876,12 +893,18 @@ private fun gpsLerp(a: Offset, b: Offset, t: Float): Offset =
  * ближняя проходит перед планетой. Спутник никогда не заходит за Землю и всегда виден целиком
  * (координаты в радиусах Земли: x вправо, y вниз, z к зрителю).
  */
-private fun gpsOrbitPos(orbit: Float): GpsV3 {
+private fun gpsOrbitPos(orbit: Float, above: Float = 0f): GpsV3 {
     val a = orbit * 2f * PI.toFloat()
     val x = 1.05f * cos(a)
     val y = -0.50f + 0.62f * sin(a)
     val p = -0.30f
-    return GpsV3(x * cos(p) - y * sin(p), x * sin(p) + y * cos(p), sin(a))
+    val old = GpsV3(x * cos(p) - y * sin(p), x * sin(p) + y * cos(p), sin(a))
+    if (above <= 0f) return old
+    // сценарий 1: невысокая дуга целиком над диском Земли: границы стран и сам спутник видны чётко и не пересекаются
+    val nx = 1.00f * cos(a)
+    val ny = -1.52f + 0.14f * sin(a) - 0.06f * cos(a)
+    val k = gpsSmooth(above)
+    return GpsV3(old.x + (nx - old.x) * k, old.y + (ny - old.y) * k, old.z + (sin(a) - old.z) * k)
 }
 
 /** Длина шоу, секунд (совпадает с CHAOS_MS и с длиной музыки playGpsExchange2). */
@@ -900,6 +923,9 @@ private const val GPS_HIT_T = 19.1f
 /** Точка, где спутник «зависает» на время шоу: справа сверху от Земли, откуда он целится лазером. */
 private val GPS_HOVER = GpsV3(0.96f, -1.12f, 0.55f)
 
+/** То же для сценария 1: выше, чтобы спутник не заходил на диск Земли. */
+private val GPS_HOVER_ABOVE = GpsV3(0.85f, -1.55f, 0.50f)
+
 /** Спутник состояние: положение и масштаб (дальше — чуть меньше, ближе — чуть крупнее). */
 private class GpsSat(val v: GpsV3, val sc: Float)
 
@@ -907,13 +933,17 @@ private class GpsSat(val v: GpsV3, val sc: Float)
 private fun gpsHoverK(t: Float): Float =
     if (t < 0f) 0f else gpsSmooth((t - 1.8f) / 2.4f) * (1f - gpsSmooth((t - 21.8f) / 2.4f))
 
-private fun gpsSatAt(orbit: Float, t: Float): GpsSat {
-    val o = gpsOrbitPos(orbit)
+private fun gpsSatAt(orbit: Float, t: Float, above: Float = 0f): GpsSat {
+    val o = gpsOrbitPos(orbit, above)
     val k = gpsHoverK(t)
+    val ka = gpsSmooth(above)
+    val hx = GPS_HOVER.x + (GPS_HOVER_ABOVE.x - GPS_HOVER.x) * ka
+    val hy = GPS_HOVER.y + (GPS_HOVER_ABOVE.y - GPS_HOVER.y) * ka
+    val hz = GPS_HOVER.z + (GPS_HOVER_ABOVE.z - GPS_HOVER.z) * ka
     val v = GpsV3(
-        o.x + (GPS_HOVER.x - o.x) * k,
-        o.y + (GPS_HOVER.y - o.y) * k,
-        o.z + (GPS_HOVER.z - o.z) * k
+        o.x + (hx - o.x) * k,
+        o.y + (hy - o.y) * k,
+        o.z + (hz - o.z) * k
     )
     val sc = 0.86f + 0.24f * (v.z.coerceIn(-1f, 1f) * 0.5f + 0.5f)
     return GpsSat(v, sc)
@@ -1598,7 +1628,9 @@ private fun DrawScope.drawSpace(
     sat: GpsSatStyle,
     orbitRate: Float,
     away: Float,
-    showLockV: Float
+    showLockV: Float,
+    above: Float,
+    stationK: Float
 ) {
     val u = 1.dp.toPx()
     val w = size.width
@@ -1648,7 +1680,7 @@ private fun DrawScope.drawSpace(
     // единственный спутник: орбита, а в шоу — зависание в точке «огня»
     val satK = 1f - gpsSmooth(zoomT * 3f)
     val showT = if (mode == 2) t else -1f
-    val satO = gpsSatAt(orbit, showT)
+    val satO = gpsSatAt(orbit, showT, above)
     fun screen(v: GpsV3): Offset = Offset(c0.x + v.x * r0, c0.y + v.y * r0)
 
     // станция справа, прямо, без наклона: кольца вращаются; спутник стоит у причала, по кнопке вылетает и потом возвращается
@@ -1663,10 +1695,12 @@ private fun DrawScope.drawSpace(
     )
     val sat0 = GpsSat(flown(satO.v), 0.50f + (satO.sc - 0.50f) * launchF)
 
-    if (GPS_STATION_3D) {
-        drawGpsStationGlow(w, h, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF), launchF)
-    } else {
-        drawGpsStation(w, h, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF), launchF)
+    if (stationK > 0.01f) {
+        if (GPS_STATION_3D) {
+            drawGpsStationGlow(w, h, clock, stationK * (1f - gpsSmooth(zoomT * 2.5f)), sin(PI.toFloat() * launchF), launchF)
+        } else {
+            drawGpsStation(w, h, clock, stationK * (1f - gpsSmooth(zoomT * 2.5f)), sin(PI.toFloat() * launchF), launchF)
+        }
     }
 
     drawGpsEarth(earth, clock * 3f, glowOn, geo, zoomScale, if (zoomT > 0.02f) countryIso else null, gpsSmooth(zoomT * 2f), tw)
@@ -1691,7 +1725,7 @@ private fun DrawScope.drawSpace(
         val n = 90
         var prev: Offset? = null
         for (j in 0..n) {
-            val v = gpsOrbitPos(j.toFloat() / n)
+            val v = gpsOrbitPos(j.toFloat() / n, above)
             val p = screen(v)
             val pv = prev
             if (pv != null) {
@@ -1708,7 +1742,7 @@ private fun DrawScope.drawSpace(
         val n = 26
         var prevP = spP
         for (k in 1..n) {
-            val q = gpsSatAt(orbit - k * 0.045f * orbitRate, if (showT < 0f) showT else showT - k * 0.045f)
+            val q = gpsSatAt(orbit - k * 0.045f * orbitRate, if (showT < 0f) showT else showT - k * 0.045f, above)
             val p = screen(flown(q.v))
             val f = (1f - k / (n + 1f)) * launchF
             val col = neonColor((clock * 0.045f + k * 0.012f) % 1f)
