@@ -90,6 +90,8 @@ import com.invisible.app.ui.components.NeonCard
 import com.invisible.app.ui.components.PermissionGate
 import com.invisible.app.ui.components.ScreenScaffold
 import com.invisible.app.ui.components.SectionTitle
+import com.invisible.app.ui.components.StationLayout
+import com.invisible.app.ui.components.StationView3D
 import com.invisible.app.ui.theme.NeonAmber
 import com.invisible.app.ui.theme.NeonGreen
 import kotlinx.coroutines.Dispatchers
@@ -782,8 +784,17 @@ private fun SatelliteEarthView(
         }
     }
 
+    Box(modifier = modifier) {
+    if (GPS_STATION_3D) {
+        StationView3D(
+            clock = { clock.floatValue },
+            beacon = { gpsSmooth(away.floatValue) },
+            alpha = { 1f - gpsSmooth(zoomT() * 2.5f) },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
     Canvas(
-        modifier = modifier.pointerInput(Unit) {
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) {
             detectDragGestures(
                 onDragStart = {
                     drag[4] = 1f
@@ -849,6 +860,7 @@ private fun SatelliteEarthView(
                 showLockV = lockV.floatValue
             )
         }
+    }
     }
 }
 
@@ -1651,7 +1663,11 @@ private fun DrawScope.drawSpace(
     )
     val sat0 = GpsSat(flown(satO.v), 0.50f + (satO.sc - 0.50f) * launchF)
 
-    drawGpsStation(w, h, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF), launchF)
+    if (GPS_STATION_3D) {
+        drawGpsStationGlow(w, h, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF), launchF)
+    } else {
+        drawGpsStation(w, h, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF), launchF)
+    }
 
     drawGpsEarth(earth, clock * 3f, glowOn, geo, zoomScale, if (zoomT > 0.02f) countryIso else null, gpsSmooth(zoomT * 2f), tw)
 
@@ -1871,7 +1887,41 @@ private fun DrawScope.drawSpace(
 
 /** Причал станции (сюда встаёт спутник): внизу штанги. Станция стоит справа, ось строго вертикальная. */
 private fun gpsStationDock(w: Float, h: Float, clock: Float): Offset =
-    Offset(w * 0.85f, h * 0.575f + h * 0.004f * sin(clock * 0.6f))
+    if (GPS_STATION_3D) {
+        // 3D-станция: причал под её осью (раскладка станции в StationLayout)
+        Offset(w * StationLayout.AXIS_X_FRAC, StationLayout.screenY(StationLayout.DOCK_MODEL_Y, h))
+    } else {
+        Offset(w * 0.85f, h * 0.575f + h * 0.004f * sin(clock * 0.6f))
+    }
+
+/** true — станция рисуется как 3D-модель (Sceneview, StationView3D); false — прежний рисунок на Canvas. */
+private const val GPS_STATION_3D = true
+
+/**
+ * Свечение, которое остаётся на Canvas при 3D-станции: огонь причала под станцией (туда садится спутник)
+ * и ореол маячка на мачте. Сама станция рисуется отдельно, в StationView3D.
+ */
+private fun DrawScope.drawGpsStationGlow(w: Float, h: Float, clock: Float, alpha: Float, dockGlow: Float, beacon: Float) {
+    if (alpha < 0.02f || w < 50f) return
+    val blue = Color(0xFF38C8FF)
+    val dock = gpsStationDock(w, h, clock)
+    val dr = w * (0.035f + 0.060f * dockGlow)
+    drawCircle(
+        Brush.radialGradient(
+            listOf(Color.White.ga((0.7f + 0.3f * dockGlow) * alpha), blue.ga(0.5f * alpha), Color.Transparent),
+            center = dock, radius = dr
+        ),
+        radius = dr, center = dock
+    )
+    // ореол маячка: зелёный и ровно дышит, пока спутник на базе; красный и часто мигает, пока он вылетел
+    val tip = Offset(w * StationLayout.AXIS_X_FRAC, StationLayout.screenY(StationLayout.BEACON_MODEL_Y, h))
+    val bc = colorLerp(GPS_GREEN, Color(0xFFFF2B3A), beacon)
+    val greenP = 0.55f + 0.45f * sin(clock * 1.6f)
+    val redP = if (sin(clock * 7f) > 0f) 1f else 0.12f
+    val bp = greenP * (1f - beacon) + redP * beacon
+    drawCircle(bc.ga(0.40f * bp * alpha), 0.040f * w, tip)
+    drawCircle(bc.ga(0.90f * bp * alpha), 0.012f * w, tip)
+}
 
 /**
  * Футуристическая станция по фото: вертикальная штанга (сверху сталь, снизу медные секции), три больших
