@@ -1586,7 +1586,7 @@ private fun DrawScope.drawSpace(
     )
     val sat0 = GpsSat(flown(satO.v), 0.34f + (satO.sc - 0.34f) * launchF)
 
-    drawGpsStation(stC, stS, stTilt, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF))
+    drawGpsStation(stC, stS, stTilt, clock, 1f - gpsSmooth(zoomT * 2.5f), sin(PI.toFloat() * launchF), launchF)
 
     drawGpsEarth(earth, clock * 3f, glowOn, geo, zoomScale, if (zoomT > 0.02f) countryIso else null, gpsSmooth(zoomT * 2f), tw)
 
@@ -1809,7 +1809,7 @@ private fun DrawScope.drawSpace(
  * тарелка с антенной на верхушке, золотые панели и причал внизу, где стоит спутник. Вращается на месте:
  * огни и блики бегут по кольцам, ось слегка покачивается. [s] — длина полуоси, [tiltDeg] — наклон оси.
  */
-private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock: Float, alpha: Float, dockGlow: Float) {
+private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock: Float, alpha: Float, dockGlow: Float, beacon: Float) {
     if (alpha < 0.02f || s < 6f) return
     val twoPi = 2f * PI.toFloat()
     val copper = Color(0xFFB8693A)
@@ -1827,7 +1827,7 @@ private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock:
         // мягкое сияние вокруг колец
         val gc = at(0f, -0.15f)
         drawCircle(
-            Brush.radialGradient(listOf(blue.ga(0.16f * alpha), Color.Transparent), center = gc, radius = s * 1.15f),
+            Brush.radialGradient(listOf(blue.ga(0.09f * alpha), Color.Transparent), center = gc, radius = s * 1.15f),
             radius = s * 1.15f, center = gc
         )
 
@@ -1883,9 +1883,14 @@ private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock:
         )
         val tip = at(0f, -1.06f)
         drawLine(steelLt.ga(alpha), at(0f, -0.70f), tip, 0.016f * s)
-        val tp = 0.6f + 0.4f * sin(clock * 3.1f)
-        drawCircle(blue.ga(0.35f * tp * alpha), 0.07f * s, tip)
-        drawCircle(Color.White.ga(0.95f * alpha), 0.020f * s, tip)
+        // маячок: на базе спутник — зелёный и ровно дышит, спутник вылетел — красный и часто мигает
+        val bc = colorLerp(GPS_GREEN, Color(0xFFFF2B3A), beacon)
+        val greenP = 0.55f + 0.45f * sin(clock * 1.6f)
+        val redP = if (sin(clock * 7f) > 0f) 1f else 0.12f
+        val bp = greenP * (1f - beacon) + redP * beacon
+        drawCircle(bc.ga(0.40f * bp * alpha), 0.11f * s, tip)
+        drawCircle(bc.ga(0.90f * bp * alpha), 0.034f * s, tip)
+        drawCircle(Color.White.ga(0.80f * bp * alpha), 0.014f * s, tip)
 
         // три кольца: поверх штанги, огни бегут по кругу (станция «вращается»)
         val rings = arrayOf(floatArrayOf(-0.30f, 0.72f), floatArrayOf(-0.12f, 0.64f), floatArrayOf(0.06f, 0.46f))
@@ -1901,15 +1906,15 @@ private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock:
             drawOval(steel.ga(0.9f * alpha), topLeft = Offset(rc.x - 0.16f * s, rc.y - 0.05f * s), size = Size(0.32f * s, 0.10f * s))
             // тёмный корпус кольца, затем неон
             drawOval(steel.ga(0.85f * alpha), topLeft = Offset(tl.x, tl.y + 0.03f * s), size = sz, style = Stroke(0.050f * s))
-            drawOval(blue.ga(0.16f * alpha), topLeft = tl, size = sz, style = Stroke(0.080f * s))
-            drawOval(blue.ga(0.75f * alpha), topLeft = tl, size = sz, style = Stroke(0.032f * s))
-            drawOval(Color.White.ga(0.55f * alpha), topLeft = tl, size = sz, style = Stroke(0.010f * s))
-            val dir = if (i % 2 == 0) 1f else -1f
-            val speed = 0.40f + 0.12f * i
+            drawOval(blue.ga(0.09f * alpha), topLeft = tl, size = sz, style = Stroke(0.065f * s))
+            drawOval(blue.ga(0.62f * alpha), topLeft = tl, size = sz, style = Stroke(0.028f * s))
+            drawOval(Color.White.ga(0.40f * alpha), topLeft = tl, size = sz, style = Stroke(0.008f * s))
+            val dir = if (i == 1) -1f else 1f
+            val speed = 0.30f + 0.18f * i
             // бегущий блик по кольцу
             val sweep = (clock * speed * dir * 57.2958f) % 360f
             drawArc(
-                color = Color.White.ga(0.85f * alpha), startAngle = sweep, sweepAngle = 48f, useCenter = false,
+                color = Color.White.ga(0.60f * alpha), startAngle = sweep, sweepAngle = 48f, useCenter = false,
                 topLeft = tl, size = sz, style = Stroke(0.028f * s, cap = StrokeCap.Round)
             )
             // окна-огни: ближняя половина ярче
@@ -1919,7 +1924,7 @@ private fun DrawScope.drawGpsStation(c: Offset, s: Float, tiltDeg: Float, clock:
                 val a = if (front) 1f else 0.35f
                 val pt = Offset(rc.x + cos(th) * rx, rc.y + sin(th) * ry)
                 val col = if (k % 2 == 0) pink else Color.White
-                drawCircle(col.ga(0.30f * a * alpha), 0.040f * s, pt)
+                drawCircle(col.ga(0.16f * a * alpha), 0.036f * s, pt)
                 drawCircle(col.ga(0.95f * a * alpha), 0.014f * s, pt)
             }
         }
