@@ -165,17 +165,22 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
     }
 }
 
-/**
- * Анимация выхода (≈2.4 с): ударные неоновые кольца и «помехи», затем экран схлопывается
- * в светящуюся линию, линия — в точку, точка вспыхивает лучами и гаснет в чёрном; после этого вызывается [onDone].
- * Экран на время анимации не принимает нажатий.
- */
+/** Анимация выхода по кнопке «ВЫХОД» (≈2.4 с). */
 @Composable
 fun ExitOverlay(onDone: () -> Unit) {
+    ExitOverlayEye(onDone)
+}
+
+/**
+ * Общая «рамка» для всех эффектов: звук выхода, прогресс 0..1 за [durationMs], холст на весь экран
+ * (нажатия блокируются), затем короткая пауза и [onDone].
+ */
+@Composable
+internal fun ExitCanvas(durationMs: Int = 2400, onDone: () -> Unit, render: DrawScope.(Float) -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         AudioEngine.playExit()
-        progress.animateTo(1f, tween(2400, easing = LinearEasing))
+        progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
         kotlinx.coroutines.delay(250)
         onDone()
     }
@@ -184,9 +189,33 @@ fun ExitOverlay(onDone: () -> Unit) {
             .fillMaxSize()
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
-        drawExit(progress.value)
+        this.render(progress.value)
     }
 }
+
+/** Классика: ударные кольца, чёрные шторы, светящаяся линия, точка, вспышка. */
+@Composable
+fun ExitOverlayCrt(onDone: () -> Unit) {
+    ExitCanvas(onDone = onDone) { p -> drawExit(p) }
+}
+
+internal fun exitSmooth(x: Float): Float {
+    val c = x.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
+internal fun exitFract(x: Float): Float = x - kotlin.math.floor(x)
+
+/** Детерминированный «случайный» 0..1 по номеру и соли (одинаков в каждом кадре). */
+internal fun exitHash01(n: Int, salt: Int): Float {
+    var x = n * 374761393 + salt * 668265263
+    x = (x xor (x ushr 13)) * 1274126177
+    x = x xor (x ushr 16)
+    return (x and 0xFFFF) / 65535f
+}
+
+/** Цвет с прозрачностью, безопасно обрезанной до 0..1. */
+internal fun Color.withA(alpha: Float): Color = this.copy(alpha = alpha.coerceIn(0f, 1f))
 
 private fun smooth(x: Float): Float {
     val c = x.coerceIn(0f, 1f)
