@@ -1,0 +1,43 @@
+package com.invisible.app.ui.screens
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import com.invisible.app.IdleClock
+import com.invisible.app.audio.AudioEngine
+import com.invisible.app.data.datastore.Screensavers
+import com.invisible.app.ui.components.ExitOverlayCrack
+import com.invisible.app.ui.components.NeonCubesScreensaver
+
+/** Запрос «запустить заставку сейчас» (кнопка ▶ в настройках). Его подхватывает корень приложения. */
+object ScreensaverLauncher {
+    val request = mutableStateOf<String?>(null)
+}
+
+/**
+ * Плазменный шар — отдельный экран со своей музыкой, он занимает экран целиком.
+ * Остальные заставки рисуются поверх текущего экрана, а тихий джаз продолжает играть.
+ */
+fun isFullScreenSaver(id: String): Boolean = id == Screensavers.PLASMA
+
+/** Заставка-эффект поверх текущего экрана. Идёт, пока пользователь не коснётся экрана. */
+@Composable
+fun EffectScreensaver(id: String, onExit: () -> Unit) {
+    // музыка продолжает играть (повторный запуск безвреден)
+    LaunchedEffect(id) { AudioEngine.playHomeMusic() }
+    // если заставку запустили не с главного экрана (например, из настроек), музыку за ней надо выключить
+    DisposableEffect(id) {
+        onDispose { if (!IdleClock.onHome) AudioEngine.stopHomeMusic() }
+    }
+    Box(Modifier.fillMaxSize()) {
+        when (id) {
+            Screensavers.CUBES -> NeonCubesScreensaver(onTap = onExit)
+            Screensavers.CRACK -> ExitOverlayCrack(onDone = {}, loop = true, onTap = onExit)
+            else -> Unit
+        }
+    }
+}

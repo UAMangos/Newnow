@@ -186,7 +186,8 @@ object AudioEngine {
                 Thread.currentThread().priority = Thread.MIN_PRIORITY
                 // 2) короткие звуки кнопок
                 cached("click") { genClick() }
-                cachedStereo("exit1", 0.70) { genExit() }
+                cachedStereo("exit2", 0.50) { genExitGentle() }
+                cachedStereo("exitcrack1", 0.55) { genExitCrack() }
                 cached("back") { genBack() }
                 cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() }
                 cached("hoho") { genHoHo() }
@@ -215,9 +216,14 @@ object AudioEngine {
         playLazy { cached("click") { genClick() } }
     }
 
-    /** Выход из приложения: «выключение неона» — нисходящее глиссандо, низкий удар и мягкий затухающий аккорд (~2.2 с). */
+    /** Выход из приложения (неоновые кубики): нежный каскад мягких колокольчиков и затухающий аккорд (~5 с). */
     fun playExit() {
-        playLazy(stereo = true) { cachedStereo("exit1", 0.70) { genExit() } }
+        playLazy(stereo = true) { cachedStereo("exit2", 0.50) { genExitGentle() } }
+    }
+
+    /** Выход из приложения (разбитый экран): тихий хруст стекла, трещины и нежный затухающий аккорд (~5 с). */
+    fun playExitCrack() {
+        playLazy(stereo = true) { cachedStereo("exitcrack1", 0.55) { genExitCrack() } }
     }
 
     fun back() {
@@ -870,6 +876,90 @@ object AudioEngine {
         val r = reverb(buf, 0.45, 0.9, 0.78)
         lowpass(r, 5200.0)
         return r
+    }
+
+
+    /**
+     * Нежный звук выхода для «Неоновых кубиков» (~5 с): тёплый пэд, восходящее пентатоническое арпеджио
+     * мягких колокольчиков (кубики растут слева направо), затем тихое нисходящее арпеджио (кубики гаснут)
+     * и низкий мягкий аккорд. Всё от 160 Гц и ниже 2.2 кГц, без резких атак.
+     */
+    private fun genExitGentle(): Pair<DoubleArray, DoubleArray> {
+        val n = (5.0 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        // тёплый пэд: C - E - G, медленно нарастает
+        val pad = doubleArrayOf(261.63, 329.63, 392.00)
+        for (k in pad.indices) {
+            placedVelvet(l, r, 0.15 + 0.10 * k, 0.5, pad[k], 3.2, 0.060, 0.55, 1.6)
+        }
+        // рост кубиков: восходящая пентатоника C, панорама слева направо
+        val up = doubleArrayOf(392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00)
+        for (k in up.indices) {
+            placedVelvet(l, r, 0.10 + 0.27 * k, 0.15 + 0.12 * k, up[k], 1.4, 0.085 - 0.004 * k, 0.05, 0.9)
+        }
+        // уход кубиков: тихие ноты вниз
+        val down = doubleArrayOf(783.99, 659.25, 523.25, 392.00)
+        for (k in down.indices) {
+            placedVelvet(l, r, 2.85 + 0.38 * k, 0.80 - 0.15 * k, down[k], 1.3, 0.070, 0.06, 0.8)
+        }
+        // финальный мягкий низкий аккорд
+        placedVelvet(l, r, 3.95, 0.45, 196.00, 1.0, 0.060, 0.10, 0.60)
+        placedVelvet(l, r, 3.98, 0.55, 261.63, 1.0, 0.050, 0.10, 0.60)
+        val lr = reverb(l, 0.50, 1.1, 0.80)
+        val rr = reverb(r, 0.50, 1.3, 0.80)
+        finishSoft(lr, 160.0, 2200.0, 3, 0.60)
+        finishSoft(rr, 160.0, 2200.0, 3, 0.60)
+        return Pair(lr, rr)
+    }
+
+    /**
+     * Звук «Разбитого экрана» (~5 с): один тихий «стеклянный» удар у кнопки (слева), частые мягкие хрусты
+     * пока растут трещины, редкие поздние потрескивания и нежный нисходящий аккорд, пока экран гаснет.
+     * Шум ограничен полосой 320-1500 Гц и общим срезом 2.6 кГц: хруст есть, но нет колючего шипения.
+     */
+    private fun genExitCrack(): Pair<DoubleArray, DoubleArray> {
+        val n = (5.0 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        val rnd = Random(9)
+        // удар: мягкий тон-«тук» и короткий стеклянный звон
+        placed(l, r, 0.0, 0.5, 0.18) { buf ->
+            for (i in buf.indices) {
+                val t = i.toDouble() / SR
+                val env = (1.0 - exp(-t * 400.0)) * exp(-14.0 * t)
+                buf[i] += 0.50 * env * sin(TWO_PI * 190.0 * t)
+            }
+        }
+        placed(l, r, 0.0, 0.8, 0.25) { buf ->
+            for (i in buf.indices) {
+                val t = i.toDouble() / SR
+                val env = (1.0 - exp(-t * 600.0)) * exp(-7.0 * t)
+                buf[i] += 0.10 * env * (sin(TWO_PI * 1318.5 * t) + 0.5 * sin(TWO_PI * 1760.0 * t * 1.003))
+            }
+        }
+        placed(l, r, 0.0, 0.12, 0.22) { buf -> addCrunch(buf, 0.0, 0.55, rnd) }
+        // хруст растущих трещин: плотный в начале, затем реже и тише
+        for (i in 0 until 14) {
+            val t = 0.03 + i * 0.045 + 0.02 * rnd.nextDouble()
+            val v = 0.42 - 0.018 * i
+            placed(l, r, t, 0.12, 0.15 + 0.45 * rnd.nextDouble()) { buf -> addCrunch(buf, 0.0, v, rnd) }
+        }
+        val late = doubleArrayOf(0.85, 1.10, 1.40, 1.80, 2.30)
+        for (k in late.indices) {
+            placed(l, r, late[k], 0.12, 0.2 + 0.5 * rnd.nextDouble()) { buf -> addCrunch(buf, 0.0, 0.18 - 0.02 * k, rnd) }
+        }
+        // нежный нисходящий аккорд, пока экран гаснет
+        val fall = doubleArrayOf(523.25, 392.00, 329.63, 261.63)
+        for (k in fall.indices) {
+            placedVelvet(l, r, 0.60 + 0.70 * k, 0.5, fall[k], 1.7, 0.065, 0.08, 1.0)
+        }
+        placedVelvet(l, r, 3.60, 0.5, 196.00, 1.2, 0.055, 0.10, 0.70)
+        val lr = reverb(l, 0.35, 1.0, 0.78)
+        val rr = reverb(r, 0.35, 1.2, 0.78)
+        finishSoft(lr, 160.0, 2600.0, 2, 0.60)
+        finishSoft(rr, 160.0, 2600.0, 2, 0.60)
+        return Pair(lr, rr)
     }
 
     private fun genExit(): Pair<DoubleArray, DoubleArray> {

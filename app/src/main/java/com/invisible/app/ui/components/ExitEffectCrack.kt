@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.invisible.app.audio.AudioEngine
 import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonMagenta
 import kotlin.math.atan2
@@ -34,16 +35,15 @@ private const val CRACK_TOTAL_MS = 10000
 private const val CRACK_RAYS = 16
 private const val CRACK_LEVELS = 9
 private const val CRACK_TWO_PI = 6.2831855f
-private const val CRACK_HITS = 3
+private const val CRACK_HITS = 1
 
-/** Моменты трёх ударов, секунды от начала эффекта. */
-private val CRACK_HIT_SEC = floatArrayOf(0f, 2.6f, 5.2f)
+/** Момент удара, секунды от начала эффекта. */
+private val CRACK_HIT_SEC = floatArrayOf(0f)
 
 /**
- * Эффект «Разбитый экран»: три удара подряд в разных местах экрана (первый у кнопки «ВЫХОД»). От каждого
- * расходятся трещины (лучи, кольца, ответвления, стеклянные грани). Между ударами и после них экран
- * «умирает»: темнеет, появляются новые трещины, мёртвые полосы, чернильные пятна и помехи. В конце экран
- * мигает и гаснет. Всего 10 секунд, затем выход из приложения.
+ * Эффект «Разбитый экран»: один удар у кнопки «ВЫХОД». От него расходятся трещины (лучи, кольца,
+ * ответвления, стеклянные грани). Затем экран «умирает»: темнеет, появляются новые ответвления,
+ * мёртвые полосы и помехи. В конце экран мигает и гаснет. Звук: хруст стекла и нежный затухающий аккорд.
  */
 @Composable
 fun ExitOverlayCrack(
@@ -54,6 +54,7 @@ fun ExitOverlayCrack(
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
+        if (!loop) AudioEngine.playExitCrack()
         if (loop) {
             // режим заставки: эффект повторяется, пока пользователь не коснётся экрана
             while (true) {
@@ -77,12 +78,9 @@ fun ExitOverlayCrack(
     }
 }
 
-/** Точка удара номер [hit]: первая у кнопки, остальные в других частях экрана. */
-private fun DrawScope.hitPoint(hit: Int): Offset = when (hit) {
-    0 -> Offset(size.width * 0.20f, size.height - 64.dp.toPx())
-    1 -> Offset(size.width * 0.78f, size.height * 0.30f)
-    else -> Offset(size.width * 0.30f, size.height * 0.26f)
-}
+/** Точка удара: у кнопки «ВЫХОД». */
+private fun DrawScope.hitPoint(@Suppress("UNUSED_PARAMETER") hit: Int): Offset =
+    Offset(size.width * 0.20f, size.height - 64.dp.toPx())
 
 private fun DrawScope.hitMaxR(hit: Int, o: Offset): Float {
     val far = hypot(max(o.x, size.width - o.x), max(o.y, size.height - o.y))
@@ -263,7 +261,7 @@ private fun DrawScope.drawCrack(sec: Float) {
     val dark = 0.55f * exitSmooth((sec - 0.5f) / 8.0f)
     if (dark > 0.005f) drawRect(Color.Black.withA(dark))
 
-    // 2. три удара, каждый со своими трещинами
+    // 2. удар и его трещины
     var hitsSoFar = 0
     for (hit in 0 until CRACK_HITS) {
         val lt = sec - CRACK_HIT_SEC[hit]
@@ -272,9 +270,9 @@ private fun DrawScope.drawCrack(sec: Float) {
         drawHit(hit, lt)
     }
 
-    // 3. «умирающая» матрица: цветные мёртвые полосы (больше ударов, больше полос)
-    if (sec > 2.8f) {
-        val n = min(8, ((sec - 2.8f) / 0.8f).toInt() + 1)
+    // 3. «умирающая» матрица: цветные мёртвые полосы
+    if (sec > 1.8f) {
+        val n = min(8, ((sec - 1.8f) / 0.8f).toInt() + 1)
         val stripeCols = listOf(NeonMagenta, NeonCyan, Color(0xFF00FF66), Color.White)
         val tick = (sec * 14f).toInt()
         for (s in 0 until n) {
@@ -287,29 +285,7 @@ private fun DrawScope.drawCrack(sec: Float) {
         }
     }
 
-    // 4. чернильные пятна растекаются от мест ударов
-    for (b in 0 until 9) {
-        val hit = b % 3
-        val st = CRACK_HIT_SEC[hit] + 0.9f + (b / 3) * 0.6f
-        val g = exitSmooth((sec - st) / 1.8f)
-        if (g <= 0.01f) continue
-        val o = hitPoint(hit)
-        val ang = CRACK_TWO_PI * exitHash01(b, 45)
-        val dist = hitMaxR(hit, o) * 0.45f * exitHash01(b, 46)
-        val c = Offset(o.x + cos(ang) * dist, o.y + sin(ang) * dist)
-        val r = (12f + 46f * exitHash01(b, 47)) * u * g + 1f
-        drawCircle(
-            Brush.radialGradient(
-                listOf(Color.Black.withA(0.92f), Color(0xFF2A0A4A).withA(0.55f), Color.Transparent),
-                center = c,
-                radius = r
-            ),
-            r,
-            c
-        )
-    }
-
-    // 5. цветные помехи-полосы: чем больше ударов, тем чаще
+    // 4. цветные помехи-полосы
     if (sec > 2.0f && sec < 9.0f) {
         val gt = (sec * 9f).toInt()
         val thr = 0.86f - 0.07f * hitsSoFar
@@ -324,7 +300,7 @@ private fun DrawScope.drawCrack(sec: Float) {
         }
     }
 
-    // 6. в конце экран мигает и гаснет в чёрный
+    // 5. в конце экран мигает и гаснет в чёрный
     if (sec > 8.9f) {
         val p5 = exitSmooth((sec - 9.1f) / 0.8f)
         val flick = if (((sec * 18f).toInt() % 3) == 0) 0.30f else 0f
