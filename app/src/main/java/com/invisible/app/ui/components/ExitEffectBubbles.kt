@@ -16,6 +16,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private val BubblesBackground = Color(0xFF070A12)
 
@@ -28,7 +29,7 @@ private val FilmColors = arrayOf(
     Color(0xFF5B8CFF)
 )
 
-private const val BUBBLE_COUNT = 150
+private const val BUBBLE_COUNT = 230
 private const val BUBBLE_TAU = 6.2831855f
 
 private fun filmColor(x: Float): Color {
@@ -39,9 +40,10 @@ private fun filmColor(x: Float): Color {
 }
 
 /**
- * Эффект «Мыльные пузыри»: от кнопки «ВЫХОД» вылетает большая стая объёмных неоновых пузырей разного размера.
- * Они растут, покачиваются, плывут вверх и в стороны, радужная плёнка переливается, на каждом блик окна.
- * Один за другим пузыри лопаются: тонкое кольцо и россыпь капелек. К концу все лопнули, экран гаснет в чёрный.
+ * Эффект «Мыльные шары», рассчитан на 7 секунд (длительность задаётся в ExitCanvas, ход эффекта p = 0..1).
+ * Первая половина (p 0..0.5, ~3,5 с): от кнопки «ВЫХОД» быстро вылетают объёмные неоновые шары, растут,
+ * покачиваются и заполняют весь экран. Вторая половина (p 0.5..1, ~3,5 с): шары лопаются, сначала редкие
+ * хлопки, к концу каскад. Лопнул последний шар, экран гаснет в чёрный.
  */
 @Composable
 fun ExitOverlayBubbles(onDone: () -> Unit) {
@@ -71,13 +73,13 @@ private fun DrawScope.drawSoapBubble(c: Offset, r: Float, a: Float, ph: Float, w
             r * 1.55f,
             c
         )
-        // тело: прозрачный центр, плёнка густеет к краю
+        // тело: шар не пустой, залит цветом, к краю плёнка плотнее
         drawCircle(
             Brush.radialGradient(
-                0.0f to tint2.withA(0.04f * a),
-                0.62f to tint.withA(0.06f * a),
-                0.88f to tint2.withA(0.26f * a),
-                1.0f to tint.withA(0.46f * a),
+                0.0f to tint2.withA(0.20f * a),
+                0.55f to tint.withA(0.26f * a),
+                0.86f to tint2.withA(0.42f * a),
+                1.0f to tint.withA(0.60f * a),
                 center = c,
                 radius = r
             ),
@@ -88,8 +90,8 @@ private fun DrawScope.drawSoapBubble(c: Offset, r: Float, a: Float, ph: Float, w
         val cc = Offset(c.x + r * 0.34f, c.y + r * 0.38f)
         drawCircle(
             Brush.radialGradient(
-                0.0f to tint2.withA(0.30f * a),
-                0.6f to tint2.withA(0.08f * a),
+                0.0f to tint2.withA(0.42f * a),
+                0.6f to tint2.withA(0.14f * a),
                 1.0f to Color.Transparent,
                 center = cc,
                 radius = r * 0.78f
@@ -171,19 +173,24 @@ private fun DrawScope.drawPop(c: Offset, r: Float, q: Float, ph: Float, seed: In
     }
 }
 
+private const val SPAWN_END = 0.46f   // до этого момента шары появляются (наполнение экрана)
+private const val POP_START = 0.50f   // с этого момента начинается лопанье
+private const val POP_SPAN = 0.455f   // окно, в котором выбираются моменты лопанья
+private const val POP_LEN = 0.045f    // длительность одного хлопка (~0,3 с при 7 с)
+
 private fun DrawScope.drawBubblesExit(p: Float) {
     val w = size.width
     val h = size.height
     val u = 1.dp.toPx()
     val origin = Offset(w * 0.20f, h - 64.dp.toPx())
 
-    // 1. фон темнеет и скрывает экран под эффектом
-    drawRect(BubblesBackground.withA(exitSmooth(p / 0.10f)))
+    // 1. фон быстро темнеет и скрывает экран под эффектом
+    drawRect(BubblesBackground.withA(exitSmooth(p / 0.06f)))
 
-    // 2. мелкая «пена»: крошечные пузырьки лениво плывут вверх
-    val foamA = exitSmooth((p - 0.04f) / 0.08f) * (1f - exitSmooth((p - 0.82f) / 0.08f))
+    // 2. мелкая «пена»: крошечные пузырьки, во второй половине постепенно исчезают
+    val foamA = exitSmooth((p - 0.03f) / 0.06f) * (1f - exitSmooth((p - 0.55f) / 0.30f))
     if (foamA > 0f) {
-        for (n in 0 until 70) {
+        for (n in 0 until 50) {
             val fx = w * exitHash01(n, 201) + sin(BUBBLE_TAU * (p * 1.3f + exitHash01(n, 202))) * 10f * u
             val sp = 0.35f + 0.9f * exitHash01(n, 203)
             val fy = h * (1.05f - exitFract(p * sp + exitHash01(n, 204)) * 1.1f)
@@ -194,39 +201,47 @@ private fun DrawScope.drawBubblesExit(p: Float) {
         }
     }
 
-    // 3. большие пузыри: вылетают от кнопки, плывут, лопаются
+    // 3. большие шары: сначала быстро наполняют экран, потом лопаются (сначала редко, в конце каскадом)
     for (n in 0 until BUBBLE_COUNT) {
-        val tb = 0.02f + 0.52f * exitHash01(n, 101)
-        val tEnd = min(tb + 0.24f + 0.30f * exitHash01(n, 102), 0.90f)
-        if (p < tb || p > tEnd + 0.07f) continue
-        val q = ((p - tb) / (tEnd - tb)).coerceIn(0f, 1f)
+        // появление: чуть больше шаров в самом начале, чтобы наполнение было быстрым
+        val h1 = exitHash01(n, 101)
+        val tb = SPAWN_END * Math.pow(h1.toDouble(), 1.15).toFloat()
+        // момент лопанья: sqrt сдвигает большинство шаров к концу, получается нарастающий каскад
+        val tPop = POP_START + POP_SPAN * sqrt(exitHash01(n, 102))
+        if (p < tb || p > tPop + POP_LEN) continue
+        val age = p - tb
 
-        val rBase = (8f + 46f * exitHash01(n, 105) * exitHash01(n, 105) + 8f * exitHash01(n, 106)) * u
-        val grow = exitSmooth(q / 0.22f)
-        val r = rBase * (0.25f + 0.75f * grow)
+        val rBase = (13f + 46f * exitHash01(n, 105) * exitHash01(n, 105) + 8f * exitHash01(n, 106)) * u
+        val grow = exitSmooth(age / 0.07f)
+        val r = rBase * (0.20f + 0.80f * grow)
 
-        // путь: быстрый вылет от кнопки, затем медленное плавание с покачиванием и подъёмом
+        // путь: быстрый вылет от кнопки в свою точку экрана (весь экран), затем покачивание и лёгкий подъём
         val start = Offset(origin.x + (exitHash01(n, 107) - 0.5f) * 30f * u, origin.y + (exitHash01(n, 108) - 0.5f) * 20f * u)
-        val tx = w * (0.04f + 0.92f * exitHash01(n, 103))
-        val ty = h * (0.04f + 0.78f * exitHash01(n, 104))
-        val e = 1f - (1f - q) * (1f - q) * (1f - q)
-        val sway = sin(BUBBLE_TAU * (p * 1.5f + exitHash01(n, 109))) * 16f * u * q
+        val tx = w * (0.03f + 0.94f * exitHash01(n, 103))
+        val ty = h * (0.03f + 0.94f * exitHash01(n, 104))
+        val fly = exitSmooth(age / 0.16f)
+        val e = 1f - (1f - fly) * (1f - fly)
+        val sway = sin(BUBBLE_TAU * (p * 1.5f + exitHash01(n, 109))) * 14f * u * fly
         val x = start.x + (tx - start.x) * e + sway
-        val y = start.y + (ty - start.y) * e - 26f * u * q
+        val y = start.y + (ty - start.y) * e - 40f * u * age
         val c = Offset(x, y)
-
         val ph = exitHash01(n, 110) + p * 0.55f
-        if (q < 1f) {
-            val a = exitSmooth(q / 0.10f)
+
+        if (p < tPop) {
+            val a = exitSmooth(age / 0.04f)
             val wob = 0.05f * sin(BUBBLE_TAU * (p * 2.6f + exitHash01(n, 111)))
             drawSoapBubble(c, r, a, ph, wob)
         } else {
-            drawPop(c, r, ((p - tEnd) / 0.07f).coerceIn(0f, 1f), ph, n * 31)
+            // хлопок: шар на миг раздувается и тает, расходится кольцо и разлетаются капли
+            val q = ((p - tPop) / POP_LEN).coerceIn(0f, 1f)
+            val a = 1f - exitSmooth(q / 0.40f)
+            if (a > 0f) drawSoapBubble(c, r * (1f + 0.14f * exitSmooth(q / 0.35f)), a, ph, 0f)
+            drawPop(c, r, q, ph, n * 31)
         }
     }
 
-    // 4. финал: гарантированно чёрный экран
-    if (p > 0.93f) {
-        drawRect(Color.Black.withA(exitSmooth((p - 0.93f) / 0.05f)))
+    // 4. финал: плавно гаснем в чёрный, когда лопнул последний шар
+    if (p > 0.965f) {
+        drawRect(Color.Black.withA(exitSmooth((p - 0.965f) / 0.035f)))
     }
 }
