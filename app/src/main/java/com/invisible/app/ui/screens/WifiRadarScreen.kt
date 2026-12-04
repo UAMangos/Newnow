@@ -532,6 +532,34 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
         size = Size(fw * 1.6f, dy * 1.5f)
     )
 
+    // --- голографическая подставка и парящие частицы ---
+    run {
+        val pcy = ft + fh + dy * 0.35f
+        for (k in 0..2) {
+            val rr = fw * (0.62f + 0.17f * k) + 5f * u * ext * sin(t * 1.6f + k)
+            drawOval(
+                color2.copy(alpha = (0.10f + 0.24f * ext) * (1f - 0.25f * k)),
+                Offset(cx - rr, pcy - rr * 0.16f),
+                Size(rr * 2f, rr * 0.32f),
+                style = Stroke(1.3f * u)
+            )
+        }
+        val n = 14
+        for (i in 0 until n) {
+            val sp = 0.25f + 0.35f * (((i * 37) % 10) / 10f)
+            val f = ((t * sp * 0.25f) + i / n.toFloat()) % 1f
+            val ang = i * 2.399f + t * 0.35f
+            val rad = fw * (0.45f + 0.35f * (((i * 53) % 10) / 10f))
+            val px = cx + cos(ang) * rad
+            val py = pcy - f * h * 0.62f + sin(ang) * rad * 0.12f
+            val a = sin(f * 3.14159f) * (0.25f + 0.55f * ext)
+            val col = colorLerp(color, color2, f)
+            val pr = (1.2f + 1.4f * (((i * 17) % 5) / 5f)) * u
+            drawCircle(col.copy(alpha = 0.25f * a), pr * 3f, Offset(px, py))
+            drawCircle(col.copy(alpha = a), pr, Offset(px, py))
+        }
+    }
+
     // --- корпус: правая грань, лицевая, верхняя ---
     val right = Path().apply {
         moveTo(fl + fw, ft)
@@ -1055,8 +1083,12 @@ fun WifiScanScreen(
         playFirst = { AudioEngine.playWifiScan1() },
         playSecond = { AudioEngine.playWifiScan2() },
         device = { aggressive, scanning, c1, c2 ->
-            if (aggressive) WifiWarStationDevice(scanning = scanning, color = c1, color2 = c2)
-            else WifiBeaconDevice(scanning = scanning, color = c1, color2 = c2)
+            RouterScanView(
+                scanning = scanning,
+                color = c1,
+                color2 = c2,
+                boost = if (aggressive) 1f else 0f
+            )
         },
         row = { n ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1111,7 +1143,7 @@ fun LanScanScreen(
         playSecond = { AudioEngine.playLanScan2() },
         device = { aggressive, scanning, c1, c2 ->
             if (aggressive) LanSpiderDevice(scanning = scanning, color = c1, color2 = c2)
-            else LanOrbDevice(scanning = scanning, color = c1, color2 = c2)
+            else NetworkScannerView(scanning = scanning, color = c1, color2 = c2)
         },
         row = { d ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
