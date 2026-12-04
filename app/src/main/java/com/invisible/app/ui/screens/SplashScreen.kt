@@ -406,15 +406,26 @@ private fun argb(rgb: Int, a: Float): Int =
 
 private val neonHsv = FloatArray(3)
 
+/** Три цвета шара: розово-пурпурный, фиолетовый и циан; переходы плавные, по кругу. */
+private val TRI = arrayOf(Color(0xFFFF2BD6), Color(0xFF8F3DFF), Color(0xFF00CFFF))
+
+private fun triColor(x: Float): Color {
+    val v = (x - floor(x)) * 3f
+    val i = v.toInt().coerceIn(0, 2)
+    val f = v - i
+    val sm = f * f * (3f - 2f * f)
+    return lerp(TRI[i], TRI[(i + 1) % 3], sm)
+}
+
 /**
  * Осветление без белого: цвет становится ярче, но остаётся насыщенным неоновым
  * (насыщенность не опускается ниже ~0.6, поэтому «белых» засветов нет).
  */
 private fun mixWhite(rgb: Int, f: Float): Int {
-    val k = f.coerceIn(0f, 1f)
+    val k = f.coerceIn(0f, 1f) * 0.6f
     android.graphics.Color.colorToHSV(rgb or (0xFF shl 24), neonHsv)
-    neonHsv[1] = (neonHsv[1] * (1f - 0.30f * k)).coerceAtLeast(minOf(neonHsv[1], 0.60f))
-    neonHsv[2] = neonHsv[2] + (1f - neonHsv[2]) * k
+    neonHsv[1] = (neonHsv[1] * (1f - 0.20f * k)).coerceAtLeast(minOf(neonHsv[1], 0.75f))
+    neonHsv[2] = neonHsv[2] + (0.92f - neonHsv[2]).coerceAtLeast(0f) * k
     return android.graphics.Color.HSVToColor(neonHsv) and 0xFFFFFF
 }
 
@@ -557,12 +568,13 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             // бездействия шар сразу полностью плазменный (он уже «созрел» на первой заставке)
             val plasmaLin = if (idle) 1f else (t / PLASMA_FULL_S).coerceIn(0f, 1f)
             val plasma = plasmaLin * plasmaLin * (3f - 2f * plasmaLin)
-            val plasmaCore = lerp(Color(0xFFFF2BD6), Color(0xFFB04DFF), 0.5f + 0.5f * sin(t * 0.40f))
-            val plasmaShell = lerp(Color(0xFF3D7BFF), Color(0xFF00E5FF), 0.5f + 0.5f * sin(t * 0.30f + 1f))
+            val triT = t / 12f
+            val plasmaCore = triColor(triT + 0.05f)
+            val plasmaShell = triColor(triT + 0.55f)
             val pcI = plasmaCore.toArgb()
             val psI = plasmaShell.toArgb()
-            val core = lerp(neonColor(colorT), plasmaCore, plasma)
-            val shell = lerp(neonColor(colorT + 0.45f), plasmaShell, plasma)
+            val core = plasmaCore
+            val shell = plasmaShell
             val coreI = core.toArgb()
             val shellI = shell.toArgb()
 
@@ -577,16 +589,19 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
 
             // --- многослойное свечение: пять мягких слоёв-масок, каждый со своей фазой дыхания ---
             if (!glow) {
-                val layers = 5
+                val layers = 3
                 for (k in layers - 1 downTo 0) {
                     val f = k / (layers - 1f)
                     val localBreath = (1f - f) * breath + f * breath2
                     val rad = radius * (0.85f + 2.0f * f) * (1f + 0.08f * localBreath * (f + 0.3f))
-                    val col = lerp(neonColor(colorT + 0.06f * k + 0.12f * breath), if (k % 2 == 0) plasmaCore else plasmaShell, plasma * 0.9f).toArgb()
-                    val a = ((0.30f - 0.18f * f) * (0.65f + 0.55f * localBreath) + 0.22f * intensity * (1f - 0.5f * f))
-                        .coerceIn(0f, 0.8f)
+                    val col = lerp(core, shell, f).toArgb()
+                    val a = (((0.30f - 0.18f * f) * (0.65f + 0.55f * localBreath) + 0.22f * intensity * (1f - 0.5f * f)) * 0.78f)
+                        .coerceIn(0f, 0.6f)
                     gfx.sprite(cv, gfx.glow, c.x, c.y, rad, argb(col, a))
                 }
+                // тёмное стекло: центр шара глубокий индиго, свет остаётся на ободе, нитях и языках
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 1.06f, argb(0x08031E, 0.88f))
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.80f, argb(0x08031E, 0.55f))
             }
 
             // --- орбиты: задняя половина колец и электроны за шаром ---
@@ -599,16 +614,16 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
 
             // --- ядро атома: светящееся, бьётся вместе с сердцем ---
             val nuc = radius * (0.30f + 0.10f * b1 + 0.06f * b2 + 0.02f * breath + 0.08f * plasma)
-            gfx.sprite(cv, gfx.glow, c.x, c.y, nuc * (if (glow) 1.7f else 1.0f), argb(mixWhite(shellI, 0.45f), if (glow) 0.8f else 0.85f))
+            gfx.sprite(cv, gfx.glow, c.x, c.y, nuc * (if (glow) 1.7f else 1.0f), argb(shellI, if (glow) 0.55f else 0.60f))
             if (!glow) {
-                gfx.sprite(cv, gfx.dot, c.x, c.y, nuc * (0.34f + 0.22f * plasma), argb(mixWhite(coreI, 0.85f), 1f))
+                gfx.sprite(cv, gfx.dot, c.x, c.y, nuc * (0.22f + 0.14f * plasma), argb(mixWhite(coreI, 0.25f), 0.60f))
             }
 
             // --- плазма: туманное свечение внутри шара и живые нити от ядра к оболочке ---
             if (!glow && plasma > 0.01f) {
                 val pulseP = 0.55f + 0.45f * breath + 0.40f * intensity
-                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.98f, argb(pcI, 0.30f * plasma * pulseP))
-                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.60f, argb(mixWhite(psI, 0.5f), 0.35f * plasma * pulseP))
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.98f, argb(pcI, 0.20f * plasma * pulseP))
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.60f, argb(psI, 0.22f * plasma * pulseP))
                 val nArcs = (plasma * PLASMA_ARCS).toInt().coerceIn(1, PLASMA_ARCS)
                 val tick = floor(t * 11f).toInt()
                 var na = 0
@@ -797,9 +812,9 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                     val n = gfx.binCnt[bi]
                     if (n == 0) continue
                     val d = (bi + 0.5f) / LINE_BINS
-                    val alpha = (0.08f + 0.67f * d * d) * (0.75f + 0.5f * intensity)
+                    val alpha = (0.06f + 0.42f * d * d) * (0.70f + 0.40f * intensity)
                     lp.alpha = (alpha.coerceIn(0f, 1f) * 255f).toInt()
-                    lp.strokeWidth = (if (glow) 3f else 1.1f) * u * (0.6f + 0.6f * d)
+                    lp.strokeWidth = (if (glow) 3f else 0.9f) * u * (0.6f + 0.6f * d)
                     cv.drawLines(gfx.binBuf[bi], 0, n, lp)
                 }
                 lp.shader = null
@@ -815,12 +830,12 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 val rgb = gfx.palette[(yf * (PAL - 1) + 0.5f).toInt()]
                 val r = (1.2f + 2.6f * d) * scale * (1f + 0.25f * plasma)
                 if (glow) {
-                    gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 3.2f * u, argb(rgb, 0.35f + 0.5f * d))
+                    gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 3.2f * u, argb(rgb, 0.25f + 0.30f * d))
                 } else {
-                    gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 2.8f * u, argb(rgb, 0.40f + 0.45f * d))
+                    gfx.sprite(cv, gfx.glow, gfx.px[i], gfx.py[i], r * 2.8f * u, argb(rgb, 0.28f + 0.30f * d))
                     gfx.sprite(
                         cv, gfx.dot, gfx.px[i], gfx.py[i], r * 1.15f * u,
-                        argb(mixWhite(rgb, 0.55f * d + 0.2f * intensity), 1f)
+                        argb(mixWhite(rgb, 0.55f * d + 0.2f * intensity), 0.90f)
                     )
                 }
             }
