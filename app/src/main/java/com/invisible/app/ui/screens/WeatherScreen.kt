@@ -14,6 +14,9 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -669,8 +672,9 @@ private fun AutoFitLine(
 }
 
 /**
- * Маленькая объёмная кнопка: приглушённый оранжевый, белый текст.
- * Видна «толщина» (нижний слой и тень), сверху блик; при нажатии верх вдавливается вниз.
+ * Овальная капсула «нажми»: приглушённый оранжевый, тёмно-синий жирный текст без тени.
+ * Объём как у кнопки «Назад»: тёмно-оранжевая нижняя ступенька 3 dp и тонкий светлый блик сверху;
+ * при нажатии верхняя грань пружинно уходит вниз на 3 dp.
  */
 @Composable
 private fun RoundTipButton(
@@ -680,61 +684,55 @@ private fun RoundTipButton(
 ) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val lift = if (pressed) 1.dp else 4.dp          // высота «подъёма» верхней грани
-    val face = 40.dp
+    val depth = 3.dp
+    val pressShift by animateDpAsState(
+        targetValue = if (pressed) depth else 0.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "tipPress"
+    )
+    val faceW = 76.dp
+    val faceH = 37.dp
+    val capsule = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
-            .size(width = face, height = face + 5.dp)
+            .size(width = faceW, height = faceH + depth)
             .clickable(interactionSource = src, indication = null, onClick = onClick)
     ) {
-        // мягкая тень на «земле»
+        // нижняя ступенька (толщина кнопки)
         Box(
             Modifier
-                .align(Alignment.BottomCenter)
-                .size(width = face - 4.dp, height = 8.dp)
-                .drawBehind {
-                    drawOval(
-                        Brush.radialGradient(
-                            listOf(Color.Black.copy(alpha = if (pressed) 0.30f else 0.45f), Color.Transparent),
-                            radius = size.width * 0.55f
-                        )
-                    )
-                }
-        )
-        // боковая стенка (толщина кнопки)
-        Box(
-            Modifier
-                .offset(y = 5.dp)
-                .size(face)
-                .clip(CircleShape)
-                .background(Color(0xFF8F5520))
+                .offset(y = depth)
+                .size(width = faceW, height = faceH)
+                .clip(capsule)
+                .background(Color(0xFFB85D00))
         )
         // верхняя грань
         Box(
             modifier = Modifier
-                .offset(y = 5.dp - lift)
-                .size(face)
-                .clip(CircleShape)
+                .offset(y = pressShift)
+                .size(width = faceW, height = faceH)
+                .clip(capsule)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFFF0B574), Color(0xFFE39A4A), Color(0xFFC9803A))
+                        listOf(Color(0xFFF0B574), Color(0xFFE39A4A), Color(0xFFD48A3E))
                     )
                 )
                 .border(
                     1.dp,
-                    Brush.verticalGradient(listOf(Color(0xFFFFD9AA), Color(0xFFA8662A))),
-                    CircleShape
+                    Brush.verticalGradient(listOf(Color(0xFFFFD9AA), Color(0xFFB8721F))),
+                    capsule
                 )
                 .drawBehind {
-                    // блик в верхней части
-                    drawOval(
+                    // тонкий светлый блик в верхней части
+                    drawRoundRect(
                         Brush.verticalGradient(
-                            listOf(Color(0xFFFFE6C4).copy(alpha = 0.55f), Color.Transparent),
+                            listOf(Color(0xFFFFE6C4).copy(alpha = 0.60f), Color.Transparent),
                             startY = 0f,
-                            endY = size.height * 0.5f
+                            endY = size.height * 0.45f
                         ),
-                        topLeft = Offset(size.width * 0.14f, size.height * 0.06f),
-                        size = androidx.compose.ui.geometry.Size(size.width * 0.72f, size.height * 0.40f)
+                        topLeft = Offset(size.width * 0.12f, size.height * 0.07f),
+                        size = Size(size.width * 0.76f, size.height * 0.34f),
+                        cornerRadius = CornerRadius(size.height * 0.17f)
                     )
                 },
             contentAlignment = Alignment.Center
@@ -743,8 +741,8 @@ private fun RoundTipButton(
                 text,
                 maxLines = 1,
                 softWrap = false,
-                style = clearStyle(10, FontWeight.SemiBold, Color.White, LabelFont)
-                    .copy(shadow = Shadow(Color(0xB35A2E0A), Offset(0f, 1.5f), 3f))
+                style = clearStyle(11, FontWeight.Bold, Color(0xFF0A1428), LabelFont)
+                    .copy(fontWeight = FontWeight.Bold, shadow = null, letterSpacing = 0.4.sp)
             )
         }
     }
