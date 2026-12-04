@@ -125,6 +125,9 @@ import kotlin.math.sin
 private const val REFRESH_MS = 10 * 60 * 1000L
 private const val RETRY_MS = 20 * 1000L
 
+/** Общий множитель всех шрифтов экрана погоды (рукописный шрифт плохо читался мелким). */
+private const val WX_FONT_SCALE = 1.32f
+
 /**
  * Каллиграфический рукописный шрифт для всего экрана погоды: файл res/font/script_font.ttf
  * (имя строчными буквами, без пробелов). Пока файла нет, берётся системный рукописный шрифт.
@@ -574,11 +577,11 @@ private fun clearStyle(
 ) = TextStyle(
     fontFamily = font,
     color = color,
-    fontSize = size.sp,
+    fontSize = (size * WX_FONT_SCALE).sp,
     fontWeight = FontWeight.Normal,
-    letterSpacing = 0.5.sp,
-    lineHeight = (size * 1.35f).sp,
-    shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 6f)
+    letterSpacing = 0.6.sp,
+    lineHeight = (size * WX_FONT_SCALE * 1.30f).sp,
+    shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 8f)
 )
 
 /**
@@ -619,7 +622,7 @@ private fun RoundTipButton(
 ) {
     Box(
         modifier = modifier
-            .size(68.dp)
+            .size(86.dp)
             .drawBehind {
                 drawCircle(
                     Brush.radialGradient(listOf(color.copy(alpha = 0.35f), Color.Transparent), radius = size.minDimension * 0.85f),
@@ -713,7 +716,7 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
             Text(
                 text = text,
                 style = clearStyle(19, FontWeight.Normal, Color.White, SerifFont)
-                    .copy(lineHeight = 28.sp, letterSpacing = 0.4.sp)
+                    .copy(lineHeight = 36.sp, letterSpacing = 0.5.sp)
             )
             Spacer(Modifier.height(12.dp))
             Box(
@@ -802,12 +805,12 @@ private fun WeatherHero(
     ) = TextStyle(
         fontFamily = font,
         color = Color.White,
-        fontSize = size.sp,
+        fontSize = (size * WX_FONT_SCALE).sp,
         fontWeight = FontWeight.Normal,
-        letterSpacing = 0.5.sp,
-        lineHeight = (size * 1.35f).sp,
+        letterSpacing = 0.6.sp,
+        lineHeight = (size * WX_FONT_SCALE * 1.30f).sp,
         fontFeatureSettings = if (tabular) "tnum" else null,
-        shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 2f), 6f)
+        shadow = Shadow(Color.Black.copy(alpha = 0.90f), Offset(0f, 2f), 9f)
     )
 
     // без рамки и без скруглённого края: сцена мягко растворяется в фоне экрана

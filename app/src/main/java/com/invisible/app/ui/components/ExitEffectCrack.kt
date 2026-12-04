@@ -26,6 +26,7 @@ import com.invisible.app.ui.theme.NeonCyan
 import com.invisible.app.ui.theme.NeonMagenta
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -119,19 +120,124 @@ private fun crackGrow(lt: Float, seed: Int, i: Int): Float {
 private fun crackLerp(a: Offset, b: Offset, f: Float): Offset =
     Offset(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f)
 
-/** Линия трещины: тень, тёмная сердцевина и светлый блик стекла. */
+/**
+ * Линия трещины: мягкая тень, тёмная тонкая сердцевина, светлая кромка стекла (преломление) и, у толстых
+ * трещин, едва заметная цветная кайма (хроматизм края стекла).
+ */
 private fun DrawScope.crackLine(a: Offset, b: Offset, widthDp: Float) {
     val u = 1.dp.toPx()
     val sw = widthDp * u
-    drawLine(Color.Black.withA(0.45f), a, b, sw * 2.6f, StrokeCap.Round)
-    drawLine(Color(0xFF04060A).withA(0.95f), a, b, sw, StrokeCap.Round)
+    if (widthDp > 1.4f) {
+        drawLine(NeonCyan.withA(0.10f), Offset(a.x - 1.4f * u, a.y), Offset(b.x - 1.4f * u, b.y), sw * 1.6f, StrokeCap.Round)
+        drawLine(NeonMagenta.withA(0.08f), Offset(a.x + 1.4f * u, a.y + 0.6f * u), Offset(b.x + 1.4f * u, b.y + 0.6f * u), sw * 1.6f, StrokeCap.Round)
+    }
+    drawLine(Color.Black.withA(0.38f), a, b, sw * 2.2f, StrokeCap.Round)
+    drawLine(Color(0xFF03050A).withA(0.95f), a, b, sw * 0.85f, StrokeCap.Round)
     drawLine(
-        Color.White.withA(0.55f),
-        Offset(a.x - 0.9f * u, a.y - 0.9f * u),
-        Offset(b.x - 0.9f * u, b.y - 0.9f * u),
-        sw * 0.45f,
+        Color(0xFFDCEBFF).withA(0.60f),
+        Offset(a.x - 0.8f * u, a.y - 0.8f * u),
+        Offset(b.x - 0.8f * u, b.y - 0.8f * u),
+        sw * 0.38f,
         StrokeCap.Round
     )
+}
+
+/**
+ * Неровная трещина от [a] к [b]: три коротких звена со смещением в стороны (настоящее стекло трескается
+ * зигзагом, а не по линейке). [f] — какая часть трещины уже выросла, [key] делает излом одинаковым в каждом кадре.
+ * Ширина к концу трещины уменьшается.
+ */
+private fun DrawScope.crackSeg(a: Offset, b: Offset, f: Float, key: Int, widthDp: Float) {
+    if (f <= 0f) return
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val len = hypot(dx, dy)
+    if (len < 0.5f) return
+    val nx = -dy / len
+    val ny = dx / len
+    val amp = len * 0.17f
+    val j1 = (exitHash01(key, 301) - 0.5f) * amp
+    val j2 = (exitHash01(key, 302) - 0.5f) * amp
+    val p1 = Offset(a.x + dx / 3f + nx * j1, a.y + dy / 3f + ny * j1)
+    val p2 = Offset(a.x + dx * 2f / 3f + nx * j2, a.y + dy * 2f / 3f + ny * j2)
+    crackLine(a, crackLerp(a, p1, (f * 3f).coerceIn(0f, 1f)), widthDp)
+    if (f > 1f / 3f) crackLine(p1, crackLerp(p1, p2, ((f - 1f / 3f) * 3f).coerceIn(0f, 1f)), widthDp * 0.88f)
+    if (f > 2f / 3f) crackLine(p2, crackLerp(p2, b, ((f - 2f / 3f) * 3f).coerceIn(0f, 1f)), widthDp * 0.76f)
+}
+
+/**
+ * Место удара: стекло раздроблено в «пыль». Вокруг точки удара выбиты тёмные осколки, густая сетка
+ * мелких трещин и неровные кольца, плотные у центра и редеющие к краям.
+ */
+private fun DrawScope.drawImpactZone(o: Offset, lt: Float) {
+    if (lt < 0.02f) return
+    val u = 1.dp.toPx()
+    val g = exitSmooth((lt - 0.02f) / 0.25f)
+    val tri = Path()
+
+    // выбитые осколки: чёрные «дыры», сквозь которые виден тёмный корпус
+    for (i in 0 until 7) {
+        val ang = CRACK_TWO_PI * (i + 0.6f * exitHash01(i, 71)) / 7f
+        val spread = 0.20f + 0.18f * exitHash01(i, 74)
+        val r1 = (15f + 20f * exitHash01(i, 73)) * u * g
+        val a1 = ang - spread
+        val a2 = ang + spread
+        tri.rewind()
+        tri.moveTo(o.x, o.y)
+        tri.lineTo(o.x + cos(a1) * r1, o.y + sin(a1) * r1)
+        tri.lineTo(o.x + cos(ang) * r1 * 1.25f, o.y + sin(ang) * r1 * 1.25f)
+        tri.lineTo(o.x + cos(a2) * r1, o.y + sin(a2) * r1)
+        tri.close()
+        drawPath(tri, Color(0xFF02030A).withA(0.88f * g))
+        drawPath(tri, Color(0xFFDCEBFF).withA(0.35f * g), style = Stroke(0.8f * u))
+    }
+
+    // густая сетка мелких трещин вокруг удара
+    for (i in 0 until 26) {
+        val ang = CRACK_TWO_PI * exitHash01(i, 75)
+        val len = (10f + 34f * exitHash01(i, 76)) * u * g
+        val r0 = (3f + 4f * exitHash01(i, 77)) * u
+        crackLine(
+            Offset(o.x + cos(ang) * r0, o.y + sin(ang) * r0),
+            Offset(o.x + cos(ang) * (r0 + len), o.y + sin(ang) * (r0 + len)),
+            0.8f
+        )
+    }
+
+    // неровные кольца вокруг центра
+    for (ring in 0 until 3) {
+        val rr = (12f + 13f * ring + 3f * ring * ring) * u * g
+        val n = 14
+        val rg = 0.75f * g
+        for (i in 0 until n) {
+            val a1 = CRACK_TWO_PI * i / n
+            val a2 = CRACK_TWO_PI * (i + 1) / n
+            val r1 = rr * (1f + 0.22f * (exitHash01(i + ring * 40, 78) - 0.5f))
+            val r2 = rr * (1f + 0.22f * (exitHash01((i + 1) % n + ring * 40, 78) - 0.5f))
+            val pa = Offset(o.x + cos(a1) * r1, o.y + sin(a1) * r1)
+            val pb = Offset(o.x + cos(a2) * r2, o.y + sin(a2) * r2)
+            if (exitHash01(i + ring * 40, 79) > 0.78f) continue
+            drawLine(Color(0xFF03050A).withA(0.80f * rg), pa, pb, 0.9f * u, StrokeCap.Round)
+            drawLine(Color(0xFFDCEBFF).withA(0.28f * rg), Offset(pa.x - 0.7f * u, pa.y - 0.7f * u), Offset(pb.x - 0.7f * u, pb.y - 0.7f * u), 0.4f * u)
+        }
+    }
+}
+
+/** Крошечные осколки стекла: разлетаются от удара, замедляются и падают вниз (сила тяжести). */
+private fun DrawScope.drawGlassSpecks(o: Offset, lt: Float) {
+    if (lt <= 0.01f || lt > 2.2f) return
+    val u = 1.dp.toPx()
+    val fade = 1f - lt / 2.2f
+    for (i in 0 until 34) {
+        val ang = CRACK_TWO_PI * exitHash01(i, 81)
+        val sp = (90f + 380f * exitHash01(i, 82)) * u
+        val dist = sp * (1f - exp(-lt * 3f)) / 3f
+        val x = o.x + cos(ang) * dist
+        val y = o.y + sin(ang) * dist + 0.5f * 420f * u * lt * lt
+        val sz = (0.8f + 1.8f * exitHash01(i, 83)) * u
+        val tw = 0.5f + 0.5f * sin(lt * 18f + i)
+        drawCircle(Color(0xFFCFE8FF).withA(0.70f * fade * (0.4f + 0.6f * tw)), sz, Offset(x, y))
+    }
 }
 
 /** Один удар: трещины, грани, вспышка и воронка в точке удара. [lt] — секунды от этого удара. */
@@ -154,7 +260,8 @@ private fun DrawScope.drawHit(hit: Int, lt: Float) {
             val b1 = crackPt(o, maxR, hit, j, k + 1)
             val b0 = crackPt(o, maxR, hit, j, k)
             val hv = exitHash01(i * 53 + k + hit * 5000, 27)
-            val col = if (hv < 0.22f) Color.Black.withA(0.28f * f) else Color.White.withA((0.02f + 0.10f * hv) * f)
+            val sheen = max(0f, sin(lt * 1.6f - (i * 0.9f + k * 0.6f)))
+            val col = if (hv < 0.22f) Color.Black.withA(0.30f * f) else Color(0xFFDCEBFF).withA((0.02f + 0.09f * hv + 0.07f * sheen) * f)
             facet.rewind()
             facet.moveTo(a0.x, a0.y)
             facet.lineTo(a1.x, a1.y)
@@ -173,8 +280,8 @@ private fun DrawScope.drawHit(hit: Int, lt: Float) {
             val a = crackPt(o, maxR, hit, i, k - 1)
             val b = crackPt(o, maxR, hit, i, k)
             val f = (kf - (k - 1)).coerceIn(0f, 1f)
-            val wd = 2.6f * (1f - 0.65f * (k - 1).toFloat() / CRACK_LEVELS)
-            crackLine(a, crackLerp(a, b, f), wd)
+            val wd = 2.2f * (1f - 0.70f * (k - 1).toFloat() / CRACK_LEVELS)
+            crackSeg(a, b, f, hit * 1000 + i * 20 + k, wd)
         }
     }
 
@@ -192,8 +299,8 @@ private fun DrawScope.drawHit(hit: Int, lt: Float) {
                 (a.x + b.x) / 2f + (exitHash01(i * 17 + k + hit * 4000, 28) - 0.5f) * 10f * u,
                 (a.y + b.y) / 2f + (exitHash01(i * 17 + k + hit * 4000, 29) - 0.5f) * 10f * u
             )
-            crackLine(a, crackLerp(a, m, min(f * 2f, 1f)), 1.5f)
-            if (f > 0.5f) crackLine(m, crackLerp(m, b, (f - 0.5f) * 2f), 1.5f)
+            crackSeg(a, m, min(f * 2f, 1f), 5000 + hit * 1000 + i * 20 + k, 1.2f)
+            if (f > 0.5f) crackSeg(m, b, (f - 0.5f) * 2f, 7000 + hit * 1000 + i * 20 + k, 1.2f)
         }
     }
 
@@ -212,19 +319,23 @@ private fun DrawScope.drawHit(hit: Int, lt: Float) {
         val ang1 = base + sgn * (0.5f + 0.7f * exitHash01(nn, 35))
         val len1 = (18f + 40f * exitHash01(nn, 36)) * u
         val full1 = Offset(start.x + cos(ang1) * len1, start.y + sin(ang1) * len1)
-        crackLine(start, crackLerp(start, full1, min(g * 2f, 1f)), 1.3f)
+        crackSeg(start, full1, min(g * 2f, 1f), 9000 + nn, 1.1f)
         if (g > 0.5f) {
             val ang2 = ang1 + (exitHash01(nn, 37) - 0.5f) * 1.2f
             val len2 = len1 * 0.8f
             val full2 = Offset(full1.x + cos(ang2) * len2, full1.y + sin(ang2) * len2)
-            crackLine(full1, crackLerp(full1, full2, (g - 0.5f) * 2f), 1.0f)
+            crackSeg(full1, full2, (g - 0.5f) * 2f, 9500 + nn, 0.9f)
         }
     }
+
+    // раздробленная зона удара и разлетающиеся осколки
+    drawImpactZone(o, lt)
+    drawGlassSpecks(o, lt)
 
     // вспышка удара, ударная волна и тёмная «воронка» в точке удара
     val fl = 1f - exitSmooth(lt / 0.22f)
     if (fl > 0.01f) {
-        drawRect(Color.White.withA(0.34f * fl))
+        drawRect(Color.White.withA(0.20f * fl))
         val r = maxR * 0.30f * exitSmooth(lt / 0.18f) + 20f * u
         drawCircle(
             Brush.radialGradient(

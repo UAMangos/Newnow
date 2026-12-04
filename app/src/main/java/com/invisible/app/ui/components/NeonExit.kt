@@ -184,7 +184,7 @@ private fun DrawScope.drawPowerIcon(core: Color, glow: Color) {
 }
 
 /**
- * Анимация выхода по кнопке «ВЫХОД» (5 с). Эффекты чередуются по кругу: неоновые кубики, разбитый экран.
+ * Анимация выхода по кнопке «ВЫХОД» (5 с). Эффекты чередуются по кругу: мыльные пузыри, разбитый экран.
  * Номер следующего эффекта запоминается между запусками приложения.
  */
 @Composable
@@ -197,7 +197,7 @@ fun ExitOverlay(onDone: () -> Unit) {
         cur
     }
     when (idx) {
-        0 -> ExitOverlayCubes(onDone)
+        0 -> ExitOverlayBubbles(onDone)
         else -> ExitOverlayCrack(onDone, durationMs = EXIT_FX_MS)
     }
 }

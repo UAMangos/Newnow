@@ -45,7 +45,6 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.random.Random
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 
@@ -61,15 +60,9 @@ private const val TWO_PI = (2.0 * PI).toFloat()
 private const val SHOW_SPHERE_LINES = true
 
 private const val LINE_BINS = 6        // линии каркаса рисуются пакетами по глубине: 6 вызовов вместо ~1300
-private const val RING_COUNT = 4       // орбиты «атома» (они прецессируют и покачиваются)
-private const val RING_SEGS = 72
-private const val TRAIL = 9            // длина хвоста электрона
 private const val PAL = 8              // ступени палитры «ядро → оболочка» для точек
-private const val DUST = 34            // искры, летящие по орбитам вокруг шара
-private const val RAYS = 28            // лучи-корона вокруг обода, вспыхивают на ударах
 private const val BOLTS = 4            // молнии из ядра к поверхности на ударах
 private const val BOLT_SEG = 7
-private const val FLAMES = 14             // нежные неоновые языки пламени по краю шара
 private const val PLASMA_FULL_S = 30f     // за сколько секунд шар полностью становится плазменным
 private const val PLASMA_ARCS = 14        // сколько плазменных нитей в полностью плазменном шаре
 private const val ARC_SEG = 8
@@ -158,41 +151,10 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
     val binBuf = Array(LINE_BINS) { FloatArray(edgeA.size * 4) }
     val binCnt = IntArray(LINE_BINS)
 
-    // орбиты и электроны
-    // наклон и поворот колец меняются во времени (прецессия): пересчитываются раз в кадр в project()
-    private val rxC = FloatArray(RING_COUNT) { 0.47f }
-    private val rxS = FloatArray(RING_COUNT) { 0.88f }
-    private val rzC = FloatArray(RING_COUNT) { 1f }
-    private val rzS = FloatArray(RING_COUNT) { 0f }
-    val backBuf = FloatArray(RING_COUNT * RING_SEGS * 4)
-    val frontBuf = FloatArray(RING_COUNT * RING_SEGS * 4)
-    var backN = 0
-    var frontN = 0
-    private val ringX = FloatArray(RING_COUNT * (RING_SEGS + 1))
-    private val ringY = FloatArray(RING_COUNT * (RING_SEGS + 1))
-    private val ringZ = FloatArray(RING_COUNT * (RING_SEGS + 1))
-    val ex = FloatArray(RING_COUNT * TRAIL)
-    val ey = FloatArray(RING_COUNT * TRAIL)
-    val ez = FloatArray(RING_COUNT * TRAIL)
-    private val ringSpeed = floatArrayOf(1.9f, -1.5f, 2.3f, -2.0f)
-    private val ringPhase = floatArrayOf(0f, 2.1f, 4.2f, 5.5f)
-
     // волна на поверхности: угол каждой точки вокруг оси
     private val baseAng = FloatArray(SPHERE_POINTS)
 
-    // искры-«пыль» на наклонных орбитах вокруг шара
-    private val dustA = FloatArray(DUST)
-    private val dustW = FloatArray(DUST)
-    private val dustR = FloatArray(DUST)
-    private val dustT = FloatArray(DUST)
-    val dustTw = FloatArray(DUST)
-    val dustS = FloatArray(DUST)
-    val dx = FloatArray(DUST)
-    val dy = FloatArray(DUST)
-    val dz = FloatArray(DUST)
-
-    // лучи-корона и молнии
-    val rayBuf = FloatArray(RAYS * 4)
+    // молнии и плазменные нити
     val boltBuf = FloatArray(BOLTS * BOLT_SEG * 4)
     val arcBuf = FloatArray(PLASMA_ARCS * (ARC_SEG + ARC_BRANCH) * 4)
 
@@ -201,6 +163,8 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
     var lastT = -1f
     var musicT = -1f
     var musicK = 1f   // 1 = музыка играет, 0 = тишина (шар дышит сам)
+    var tickAcc = 0f  // «часы» плазменных нитей: в тишине идут медленнее
+    var lastTick = -1f
 
     // текущее преобразование
     private var cs = 1f
@@ -224,15 +188,6 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
             baseZ[i] = sin(th) * r
             baseAng[i] = atan2(baseZ[i], baseX[i])
         }
-        val rnd = Random(5)
-        for (i in 0 until DUST) {
-            dustA[i] = rnd.nextFloat() * TWO_PI
-            dustW[i] = (0.25f + rnd.nextFloat() * 0.45f) * (if (rnd.nextBoolean()) 1f else -1f)
-            dustR[i] = 1.30f + rnd.nextFloat() * 0.30f
-            dustT[i] = (rnd.nextFloat() - 0.5f) * 1.7f
-            dustTw[i] = 1.5f + rnd.nextFloat() * 3.5f
-            dustS[i] = 1.0f + rnd.nextFloat() * 1.8f
-        }
     }
 
     private fun tf(x: Float, y: Float, z: Float, r: Float) {
@@ -246,19 +201,9 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
         oz = z2
     }
 
-    private fun ringPoint(k: Int, phi: Float) {
-        val x0 = cos(phi)
-        val y0 = sin(phi)
-        val y1 = y0 * rxC[k]
-        val z1 = y0 * rxS[k]
-        tmp[0] = x0 * rzC[k] - y1 * rzS[k]
-        tmp[1] = x0 * rzS[k] + y1 * rzC[k]
-        tmp[2] = z1
-    }
-
     /** Все расчёты кадра: один раз на кадр, затем используются и слоем свечения, и основным слоем. */
     fun project(
-        t: Float, cx0: Float, cy0: Float, radius: Float, spin: Float, tilt: Float, ringR: Float,
+        t: Float, cx0: Float, cy0: Float, radius: Float, spin: Float, tilt: Float,
         coreC: Int, shellC: Int, intensity: Float
     ) {
         cx = cx0
@@ -283,16 +228,6 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
             palette[k] = (r shl 16) or (g shl 8) or b
         }
         lineShader = LinearGradient(0f, cy - radius, 0f, cy + radius, coreC, shellC, Shader.TileMode.CLAMP)
-
-        // прецессия орбит: наклон «дышит», плоскости медленно вращаются в разные стороны
-        for (k in 0 until RING_COUNT) {
-            val tiltK = 1.08f + 0.22f * sin(t * 0.55f + k * 1.7f)
-            val rotK = k * PI.toFloat() / RING_COUNT * 1.33f + t * (0.12f + 0.05f * k) * (if (k % 2 == 0) 1f else -1f)
-            rxC[k] = cos(tiltK)
-            rxS[k] = sin(tiltK)
-            rzC[k] = cos(rotK)
-            rzS[k] = sin(rotK)
-        }
 
         // точки: по поверхности шара бегут две волны (вдоль оси и вокруг неё), на ударах размах больше
         val waveAmp = 0.030f + 0.055f * intensity
@@ -331,61 +266,6 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
             binCnt[bi] = n + 4
         }
 
-        // орбиты: проекция и разделение на заднюю и переднюю половины
-        for (k in 0 until RING_COUNT) {
-            for (s in 0..RING_SEGS) {
-                ringPoint(k, s * TWO_PI / RING_SEGS)
-                tf(tmp[0], tmp[1], tmp[2], ringR)
-                val idx = k * (RING_SEGS + 1) + s
-                ringX[idx] = ox
-                ringY[idx] = oy
-                ringZ[idx] = oz
-            }
-        }
-        backN = 0
-        frontN = 0
-        for (k in 0 until RING_COUNT) {
-            for (s in 0 until RING_SEGS) {
-                val i0 = k * (RING_SEGS + 1) + s
-                val i1 = i0 + 1
-                val front = (ringZ[i0] + ringZ[i1]) > 0f
-                val arr = if (front) frontBuf else backBuf
-                val n = if (front) frontN else backN
-                arr[n] = ringX[i0]
-                arr[n + 1] = ringY[i0]
-                arr[n + 2] = ringX[i1]
-                arr[n + 3] = ringY[i1]
-                if (front) frontN = n + 4 else backN = n + 4
-            }
-        }
-
-        // электроны с хвостами
-        for (k in 0 until RING_COUNT) {
-            for (j in 0 until TRAIL) {
-                val dir = if (ringSpeed[k] >= 0f) 1f else -1f
-                ringPoint(k, ringSpeed[k] * t + ringPhase[k] - dir * j * 0.13f)
-                tf(tmp[0], tmp[1], tmp[2], ringR)
-                val idx = k * TRAIL + j
-                ex[idx] = ox
-                ey[idx] = oy
-                ez[idx] = oz
-            }
-        }
-
-        // искры на наклонных эллиптических орбитах (плоскость слегка качается)
-        for (i in 0 until DUST) {
-            val a = dustA[i] + t * dustW[i]
-            val rr = dustR[i] * (1f + 0.05f * sin(t * 1.3f + i))
-            val x0 = cos(a) * rr
-            val z0 = sin(a) * rr * 0.55f
-            val ti = dustT[i] + 0.15f * sin(t * 0.5f + i)
-            val y1 = -z0 * sin(ti)
-            val z1 = z0 * cos(ti)
-            tf(x0, y1, z1, radius)
-            dx[i] = ox
-            dy[i] = oy
-            dz[i] = oz
-        }
     }
 
     // ---- рисование спрайтов ----
@@ -407,7 +287,7 @@ private fun argb(rgb: Int, a: Float): Int =
 private val neonHsv = FloatArray(3)
 
 /** Три цвета шара: розово-пурпурный, фиолетовый и циан; переходы плавные, по кругу. */
-private val TRI = arrayOf(Color(0xFFFF2BD6), Color(0xFF8F3DFF), Color(0xFF00CFFF))
+private val TRI = arrayOf(Color(0xFFFF5CDD), Color(0xFF9B5CFF), Color(0xFF3DD9FF))
 
 private fun triColor(x: Float): Color {
     val v = (x - floor(x)) * 3f
@@ -418,14 +298,14 @@ private fun triColor(x: Float): Color {
 }
 
 /**
- * Осветление без белого: цвет становится ярче, но остаётся насыщенным неоновым
- * (насыщенность не опускается ниже ~0.6, поэтому «белых» засветов нет).
+ * «Осветление» БЕЗ белого: цвет становится ярче, но остаётся цветным неоновым —
+ * насыщенность не падает ниже 0.72, яркость не выше 0.95, поэтому белых засветов нет.
  */
 private fun mixWhite(rgb: Int, f: Float): Int {
-    val k = f.coerceIn(0f, 1f) * 0.6f
+    val k = f.coerceIn(0f, 1f)
     android.graphics.Color.colorToHSV(rgb or (0xFF shl 24), neonHsv)
-    neonHsv[1] = (neonHsv[1] * (1f - 0.20f * k)).coerceAtLeast(minOf(neonHsv[1], 0.75f))
-    neonHsv[2] = neonHsv[2] + (0.92f - neonHsv[2]).coerceAtLeast(0f) * k
+    neonHsv[1] = neonHsv[1].coerceAtLeast(0.72f)
+    neonHsv[2] = (neonHsv[2] + (0.95f - neonHsv[2]).coerceAtLeast(0f) * k).coerceAtMost(0.95f)
     return android.graphics.Color.HSVToColor(neonHsv) and 0xFFFFFF
 }
 
@@ -545,15 +425,20 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             }
             val mk = gfx.musicK
             val quiet = 1f - mk
-            // в тишине шар сам надувается и сдувается, как плазма: две неравные медленные волны
-            val pbA = 0.5f - 0.5f * cos(t / 5.2f * TWO_PI)
-            val pbB = 0.5f - 0.5f * cos(t / 3.3f * TWO_PI + 0.9f)
-            val pb = 0.62f * pbA + 0.38f * pbB
+            // в тишине шар просто ДЫШИТ: одна плавная волна (вдох-выдох ~ 5.5 с), без рывков
+            val pbRaw = 0.5f - 0.5f * cos(t / 5.5f * TWO_PI)
+            val pb = pbRaw * pbRaw * (3f - 2f * pbRaw)   // мягкие «залипания» на вдохе и выдохе
+            // плазменные нити в тишине живут медленно и спокойно, под музыку — бодро
+            if (gfx.lastTick != t) {
+                val dtk = if (gfx.lastTick < 0f) 0f else (t - gfx.lastTick).coerceIn(0f, 0.2f)
+                gfx.lastTick = t
+                gfx.tickAcc += dtk * (2.2f + 8.8f * mk)
+            }
 
             val b1 = beat(phase, 0.20f, 0.100f) * mk   // бочка на каждую долю
             val b2 = beat(phase, 0.70f, 0.080f) * mk   // мягкий бас на слабой восьмой
-            val intensity = maxOf(b1, 0.7f * b2, quiet * (0.20f + 0.25f * pb))
-            val scale = 1f + 0.035f * breath + 0.075f * b1 + 0.04f * b2 + quiet * 0.065f * pb
+            val intensity = maxOf(b1, 0.7f * b2, quiet * (0.12f + 0.30f * pb))
+            val scale = 1f + 0.035f * breath * mk + 0.075f * b1 + 0.04f * b2 + quiet * (-0.04f + 0.115f * pb)
 
             // шар парит: плавный дрейф по кругу и лёгкая «подпрыгивающая» отдача на ударах
             val c = Offset(
@@ -561,7 +446,6 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 size.height * 0.40f + size.height * 0.011f * sin(t * 0.80f + 1f) - size.height * 0.006f * b1
             )
             val radius = size.minDimension * 0.30f * scale
-            val ringR = radius * 1.24f
             val tilt = 0.42f + 0.05f * sin(t / 9f * TWO_PI) + 0.07f * sin(t * 0.9f) // покачивание оси
 
             // степень превращения в плазму: на первой заставке растёт со временем, на заставке после
@@ -580,7 +464,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
 
             // все расчёты кадра: один раз (второй проход слоя пропускает)
             if (gfx.lastT != t) {
-                gfx.project(t, c.x, c.y, radius, spin, tilt, ringR, coreI, shellI, intensity)
+                gfx.project(t, c.x, c.y, radius, spin, tilt, coreI, shellI, intensity)
                 gfx.lastT = t
             }
 
@@ -604,16 +488,8 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.80f, argb(0x08031E, 0.55f))
             }
 
-            // --- орбиты: задняя половина колец и электроны за шаром ---
-            lp.shader = null
-            lp.color = argb(shellI, if (glow) 0.45f else 0.26f)
-            lp.strokeWidth = (if (glow) 4.5f else 1.3f) * u
-            if (gfx.backN > 0) cv.drawLines(gfx.backBuf, 0, gfx.backN, lp)
-            drawElectrons(cv, gfx, false, glow, u, coreI, shellI, intensity)
-            if (!glow) drawDust(cv, gfx, false, u, t, coreI, shellI, intensity)
-
             // --- ядро атома: светящееся, бьётся вместе с сердцем ---
-            val nuc = radius * (0.30f + 0.10f * b1 + 0.06f * b2 + 0.02f * breath + 0.08f * plasma)
+            val nuc = radius * (0.30f + 0.10f * b1 + 0.06f * b2 + 0.02f * breath + 0.08f * plasma + 0.05f * quiet * pb)
             gfx.sprite(cv, gfx.glow, c.x, c.y, nuc * (if (glow) 1.7f else 1.0f), argb(shellI, if (glow) 0.55f else 0.60f))
             if (!glow) {
                 gfx.sprite(cv, gfx.dot, c.x, c.y, nuc * (0.22f + 0.14f * plasma), argb(mixWhite(coreI, 0.25f), 0.60f))
@@ -625,7 +501,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.98f, argb(pcI, 0.20f * plasma * pulseP))
                 gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.60f, argb(psI, 0.22f * plasma * pulseP))
                 val nArcs = (plasma * PLASMA_ARCS).toInt().coerceIn(1, PLASMA_ARCS)
-                val tick = floor(t * 11f).toInt()
+                val tick = floor(gfx.tickAcc).toInt()
                 var na = 0
                 for (q in 0 until nArcs) {
                     val ang = TWO_PI * hash01(q * 13 + 3) + 0.9f * sin(t * (0.25f + 0.07f * (q % 5)) + q * 1.3f)
@@ -756,55 +632,6 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 style = Stroke(if (glow) 8.dp.toPx() else 1.8.dp.toPx())
             )
 
-            // --- нежные языки пламени по краю шара: неоновые, лениво тянутся наружу и переливаются ---
-            if (!glow) {
-                val flameAmp = 0.55f + 0.45f * plasma + 0.5f * intensity
-                for (q in 0 until FLAMES) {
-                    val hq = hash01(q * 9 + 4)
-                    val a0 = TWO_PI * q / FLAMES + 0.35f * sin(t * (0.20f + 0.05f * (q % 4)) + q * 2.1f) + t * 0.10f
-                    val flick = 0.5f + 0.5f * sin(t * (0.9f + 0.5f * hq) + q * 1.7f)
-                    val flick2 = 0.5f + 0.5f * sin(t * (1.6f + 0.7f * hq) + q * 0.6f + 1.3f)
-                    val len = radius * (0.10f + 0.20f * flick * (0.6f + 0.4f * flick2)) * flameAmp
-                    val sway = (0.30f + 0.25f * hq) * sin(t * (0.7f + 0.3f * hq) + q * 1.1f)
-                    val fc = lerp(core, shell, 0.5f + 0.5f * sin(t * 0.45f + q * 0.8f)).toArgb()
-                    val steps = 5
-                    for (st in 0 until steps) {
-                        val f = st / (steps - 1f)
-                        val ang = a0 + sway * f * f
-                        val rr = radius * 1.02f + len * f
-                        val fx = c.x + cos(ang) * rr
-                        val fy = c.y + sin(ang) * rr
-                        val sr = radius * (0.075f - 0.052f * f) * (0.8f + 0.4f * flick)
-                        val al = 0.26f * (1f - 0.75f * f) * (0.55f + 0.45f * flick) * flameAmp.coerceAtMost(1.4f)
-                        val col = if (st < 2) mixWhite(fc, 0.35f) else fc
-                        gfx.sprite(cv, gfx.glow, fx, fy, sr * 2.2f, argb(col, al))
-                    }
-                }
-            }
-
-            // --- корона: лучи расходятся от обода, на ударах вытягиваются и вспыхивают ---
-            if (!glow) {
-                var nr = 0
-                val rot = t * 0.25f
-                for (q in 0 until RAYS) {
-                    val a = rot + TWO_PI * q / RAYS
-                    val flick = 0.5f + 0.5f * sin(t * 3f + q * 1.9f)
-                    val r1 = radius * (1.07f + 0.06f * b1)
-                    val r2 = r1 + radius * (0.05f + 0.24f * b1 * (0.4f + 0.6f * flick) + 0.04f * breath + 0.10f * plasma * flick)
-                    val ca = cos(a)
-                    val sa = sin(a)
-                    gfx.rayBuf[nr] = c.x + ca * r1
-                    gfx.rayBuf[nr + 1] = c.y + sa * r1
-                    gfx.rayBuf[nr + 2] = c.x + ca * r2
-                    gfx.rayBuf[nr + 3] = c.y + sa * r2
-                    nr += 4
-                }
-                lp.shader = null
-                lp.strokeWidth = 1.5f * u
-                lp.color = argb(shellI, 0.16f + 0.60f * b1 + 0.15f * plasma)
-                cv.drawLines(gfx.rayBuf, 0, nr, lp)
-            }
-
             // --- каркас: 6 пакетных вызовов (по глубине), градиент «ядро → оболочка» по вертикали ---
             if (SHOW_SPHERE_LINES) {
                 lp.shader = gfx.lineShader
@@ -840,14 +667,6 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 }
             }
 
-            // --- орбиты: передняя половина колец и электроны перед шаром ---
-            lp.shader = null
-            lp.color = argb(shellI, if (glow) 0.85f else 0.80f)
-            lp.strokeWidth = (if (glow) 6f else 2.0f) * u
-            if (gfx.frontN > 0) cv.drawLines(gfx.frontBuf, 0, gfx.frontN, lp)
-            drawElectrons(cv, gfx, true, glow, u, coreI, shellI, intensity)
-            if (!glow) drawDust(cv, gfx, true, u, t, coreI, shellI, intensity)
-
             // --- блик сверху-слева: большой мягкий и яркая точка (объёмное стекло) ---
             if (!glow) {
                 gfx.sprite(
@@ -879,7 +698,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             if (!glow && !idle) {
                 // трек
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.08f),
+                    color = shell.copy(alpha = 0.14f),
                     topLeft = Offset(bx, by),
                     size = Size(barW, barH),
                     cornerRadius = CornerRadius(barH / 2f, barH / 2f)
@@ -917,53 +736,5 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-/** Электроны с хвостами: [front] = true рисует те, что перед шаром, иначе — за шаром. */
-private fun drawElectrons(
-    cv: AndroidCanvas, g: SplashGfx, front: Boolean, glow: Boolean, u: Float,
-    coreI: Int, shellI: Int, intensity: Float
-) {
-    for (k in 0 until RING_COUNT) {
-        // от хвоста к голове: голова рисуется последней
-        for (j in TRAIL - 1 downTo 0) {
-            val idx = k * TRAIL + j
-            val z = g.ez[idx]
-            if ((z >= 0f) != front) continue
-            val f = 1f - j / TRAIL.toFloat()
-            val depth = (z + 1f) / 2f
-            val rr = (2.2f + 3.2f * f) * (0.7f + 0.3f * depth) * u
-            val rgb = if (k % 2 == 0) shellI else coreI
-            if (glow) {
-                g.sprite(cv, g.glow, g.ex[idx], g.ey[idx], rr * 2.6f, argb(rgb, 0.55f * f))
-            } else {
-                g.sprite(cv, g.glow, g.ex[idx], g.ey[idx], rr * 2.4f, argb(rgb, 0.65f * f * f + 0.1f * f))
-                if (j == 0) {
-                    g.sprite(
-                        cv, g.dot, g.ex[idx], g.ey[idx], rr * 0.9f,
-                        argb(mixWhite(rgb, 0.8f), 0.95f + 0.05f * intensity)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Искры на орбитах: [front] = true рисует те, что перед шаром, иначе — за шаром. Мерцают каждая в своём ритме. */
-private fun drawDust(
-    cv: AndroidCanvas, g: SplashGfx, front: Boolean, u: Float, t: Float,
-    coreI: Int, shellI: Int, intensity: Float
-) {
-    for (i in 0 until DUST) {
-        val z = g.dz[i]
-        if ((z >= 0f) != front) continue
-        val depth = (z / 1.2f * 0.5f + 0.5f).coerceIn(0f, 1f)
-        val tw = 0.5f + 0.5f * sin(t * g.dustTw[i] + i * 1.7f)
-        val a = (0.20f + 0.65f * tw) * (0.45f + 0.55f * depth) * (0.85f + 0.35f * intensity)
-        val rgb = if (i % 3 == 0) coreI else shellI
-        val r = g.dustS[i] * (0.7f + 0.5f * depth) * u
-        g.sprite(cv, g.glow, g.dx[i], g.dy[i], r * 3.2f, argb(rgb, a * 0.55f))
-        g.sprite(cv, g.dot, g.dx[i], g.dy[i], r, argb(mixWhite(rgb, 0.7f), a))
     }
 }
