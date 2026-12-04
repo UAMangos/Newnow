@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = BgVoid
                 ) {
-                    AppRoot()
+                    com.invisible.app.ui.components.ProvideFrameClock { AppRoot() }
                 }
             }
         }
