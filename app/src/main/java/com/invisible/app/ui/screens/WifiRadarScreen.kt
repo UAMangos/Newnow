@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -112,8 +113,7 @@ private val ScanColor = Color(0xFF00E5FF)
 private val LanColor = Color(0xFF00FF9D)
 
 private const val TWO_PI = (2.0 * PI).toFloat()
-private const val SCAN_MS = 3000L
-private const val SLEEP_LOOP_MS = 8000L
+private const val SCAN_MS = 5000L
 private const val RESULT_MS = 7000L
 
 // ============================================================================
@@ -908,7 +908,7 @@ private fun <T> SleepScanScreen(
     loader: suspend (Context, Boolean) -> List<T>,
     playFirst: () -> Unit,
     playSecond: () -> Unit,
-    device: @Composable (scanning: Boolean, boost: Float, color: Color, color2: Color) -> Unit,
+    device: @Composable (aggressive: Boolean, scanning: Boolean, color: Color, color2: Color) -> Unit,
     row: @Composable (T) -> Unit
 ) {
     val context = LocalContext.current
@@ -917,21 +917,10 @@ private fun <T> SleepScanScreen(
     var results by remember { mutableStateOf<List<T>>(emptyList()) }
 
     val boosted = token >= 2 && stage != ScanStage.SLEEP
-    val boost by animateFloatAsState(if (boosted) 1f else 0f, tween(700, easing = FastOutSlowInEasing), label = "boost")
     val c1 by animateColorAsState(if (boosted) boostColor else accent, tween(700), label = "c1")
     val c2 by animateColorAsState(if (boosted) boostColor2 else accent2, tween(700), label = "c2")
 
-    // спокойный звук сна, пока устройство спит (трек начинается и кончается в нуле — стыкуется без щелчка)
-    LaunchedEffect(stage) {
-        if (stage == ScanStage.SLEEP) {
-            while (true) {
-                AudioEngine.playSleepAmbient()
-                delay(SLEEP_LOOP_MS)
-            }
-        }
-    }
-
-    // ровно 3 секунды анимации, затем окно с результатами
+    // ровно 5 секунд анимации, затем окно с результатами (во сне звука нет)
     LaunchedEffect(token) {
         if (token == 0) return@LaunchedEffect
         stage = ScanStage.SCAN
@@ -949,7 +938,10 @@ private fun <T> SleepScanScreen(
         ) {
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.TopCenter) {
-                device(stage != ScanStage.SLEEP, boost, c1, c2)
+                // первый проход: своё устройство; повторный поиск: другое, более мощное и агрессивное
+                Crossfade(targetState = boosted, animationSpec = tween(450), label = "deviceSwap") { aggressive ->
+                    device(aggressive, stage != ScanStage.SLEEP, c1, c2)
+                }
                 Row(Modifier.fillMaxSize().padding(top = 36.dp)) {
                     Spacer(Modifier.weight(0.60f))
                     Box(Modifier.weight(0.40f)) {
@@ -1056,21 +1048,15 @@ fun WifiScanScreen(
         emptyText = "Сети не найдены. Проверьте, что Wi-Fi и геолокация включены.",
         accent = ScanColor,
         accent2 = Color(0xFF7C4DFF),
-        boostColor = Color(0xFFFF4DDE),
-        boostColor2 = Color(0xFFFFB300),
+        boostColor = Color(0xFFFF3B5C),
+        boostColor2 = Color(0xFFFF9100),
         onBack = onBack,
         loader = loadNetworks,
         playFirst = { AudioEngine.playWifiScan1() },
         playSecond = { AudioEngine.playWifiScan2() },
-        device = { scanning, boost, c1, c2 ->
-            RouterScanView(
-                scanning = scanning,
-                color = c1,
-                color2 = c2,
-                boost = boost,
-                sizeScale = 1.12f,
-                baseHeight = 290.dp
-            )
+        device = { aggressive, scanning, c1, c2 ->
+            if (aggressive) WifiWarStationDevice(scanning = scanning, color = c1, color2 = c2)
+            else WifiBeaconDevice(scanning = scanning, color = c1, color2 = c2)
         },
         row = { n ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1123,15 +1109,9 @@ fun LanScanScreen(
         loader = loadDevices,
         playFirst = { AudioEngine.playLanScan1() },
         playSecond = { AudioEngine.playLanScan2() },
-        device = { scanning, boost, c1, c2 ->
-            NetworkScannerView(
-                scanning = scanning,
-                color = c1,
-                color2 = c2,
-                boost = boost,
-                sizeScale = 1.12f,
-                baseHeight = 290.dp
-            )
+        device = { aggressive, scanning, c1, c2 ->
+            if (aggressive) LanSpiderDevice(scanning = scanning, color = c1, color2 = c2)
+            else LanOrbDevice(scanning = scanning, color = c1, color2 = c2)
         },
         row = { d ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
