@@ -84,6 +84,7 @@ import com.invisible.app.ui.components.PermissionGate
 import com.invisible.app.ui.components.ScreenScaffold
 import com.invisible.app.ui.components.SectionTitle
 import com.invisible.app.ui.components.SignalBars
+import com.invisible.app.ui.components.frameSeconds
 import com.invisible.app.ui.components.signalColor
 import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.CaptionStyle
@@ -266,36 +267,34 @@ private fun SignalRow(rssi: Int) {
 //  Покадровые часы (плавно на 60/90/120 Гц, чтение только на этапе рисования)
 // ============================================================================
 
+/** Общий кадровый таймер из GraphicsKit: один цикл кадров на всё приложение. */
 @Composable
-private fun rememberClock(): State<Float> {
-    val s = remember { mutableStateOf(0f) }
-    LaunchedEffect(Unit) {
-        var start = -1L
-        while (true) {
-            withFrameNanos { now ->
-                if (start < 0L) start = now
-                s.value = (now - start) / 1_000_000_000f
-            }
-        }
-    }
-    return s
-}
+private fun rememberClock(): State<Float> = frameSeconds()
 
-/** Фаза в «циклах» (0..1000), скорость можно менять на лету без скачков. */
+/** Фаза в «циклах» (0..1000), скорость можно менять на лету без скачков. Считается от общего таймера. */
 @Composable
 private fun rememberPhase(speed: Float): State<Float> {
     val sp = rememberUpdatedState(speed)
-    val s = remember { mutableStateOf(0f) }
-    LaunchedEffect(Unit) {
-        var last = -1L
-        while (true) {
-            withFrameNanos { now ->
-                if (last >= 0L) s.value = (s.value + (now - last) / 1_000_000_000f * sp.value) % 1000f
-                last = now
+    val clock = frameSeconds()
+    return remember(clock) { PhaseState(clock, sp) }
+}
+
+private class PhaseState(
+    private val clock: State<Float>,
+    private val speed: State<Float>
+) : State<Float> {
+    private var last = -1f
+    private var acc = 0f
+    override val value: Float
+        get() {
+            val now = clock.value
+            if (last >= 0f) {
+                val dt = (now - last).coerceIn(0f, 0.1f)
+                if (dt > 0f) acc = (acc + dt * speed.value) % 1000f
             }
+            last = now
+            return acc
         }
-    }
-    return s
 }
 
 // ============================================================================
