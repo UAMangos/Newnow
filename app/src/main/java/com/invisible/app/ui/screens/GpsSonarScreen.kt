@@ -2268,7 +2268,6 @@ private const val GPS_NEON_RING_WIDTH = 0.012f
 /** Расстояние камеры до станции в единицах модели (то же число, что в StationLayout). */
 private const val GPS_STATION_CAM_DIST = 3.8f
 
-private val GPS_ORANGE = Color(0xFFFF8A1F)
 
 /** Одно неоновое кольцо: широкая светящаяся полоса, по которой бежит яркий блик с шлейфом; ближняя дуга ярче дальней. */
 private fun DrawScope.drawNeonRing(c: Offset, rx: Float, ry: Float, headDeg: Float, c1: Color, c2: Color, wd: Float, alpha: Float) {
