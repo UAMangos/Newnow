@@ -35,6 +35,10 @@ object AudioEngine {
     private const val WEATHER_GAIN = 0.80
     private const val TWO_PI = 2.0 * PI
 
+    /**
+     * Переключатель «Звук» в настройках: ВЫКЛ гасит только фоновую музыку (главный экран, заставка, фон погоды).
+     * Звуки в анимациях и кнопках (сканирование, GPS-шоу, плитки, шутки и т.д.) играют всегда.
+     */
     @Volatile
     var enabled: Boolean = true
         set(value) {
@@ -160,7 +164,7 @@ object AudioEngine {
     private fun pcmLan1() = cachedStereo("lan1", 0.50 * WIDGET_GAIN) { genLanScan1() }
     private fun pcmLan2() = cachedStereo("lan2", 0.52 * WIDGET_GAIN) { genLanScan2() }
     private fun pcmGps1() = cachedStereo("gpsx1", 0.55 * WIDGET_GAIN) { genGpsExchange1() }
-    private fun pcmGps2() = cachedStereo("gpsx4", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
+    private fun pcmGps2() = cachedStereo("gpsx5", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
     private fun pcmGps10() = cachedStereo("gpsx10", 0.58 * WIDGET_GAIN) { genGpsScan10() }
     private fun pcmSotaRx() = cached("sotarx", 0.42 * WIDGET_GAIN) { genSotaReceive() }
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
@@ -208,21 +212,21 @@ object AudioEngine {
     }
 
     fun click() {
-        if (enabled) playLazy { cached("click") { genClick() } }
+        playLazy { cached("click") { genClick() } }
     }
 
     /** Выход из приложения: «выключение неона» — нисходящее глиссандо, низкий удар и мягкий затухающий аккорд (~2.2 с). */
     fun playExit() {
-        if (enabled) playLazy(stereo = true) { cachedStereo("exit1", 0.70) { genExit() } }
+        playLazy(stereo = true) { cachedStereo("exit1", 0.70) { genExit() } }
     }
 
     fun back() {
-        if (enabled) playLazy { cached("back") { genBack() } }
+        playLazy { cached("back") { genBack() } }
     }
 
     /** Глубокий мягкий стерео-импульс сонара: низкий тон, плавная атака, длинное затухание. */
     fun sonar() {
-        if (enabled) playLazy(stereo = true) { cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() } }
+        playLazy(stereo = true) { cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() } }
     }
 
     /**
@@ -231,29 +235,28 @@ object AudioEngine {
      * «сеть найдена». Всё ниже ~2 кГц, без писка.
      */
     fun softScan() {
-        if (enabled) playLazy { cached("wifisearch", 0.60 * WIDGET_GAIN) { genWifiSearch() } }
+        playLazy { cached("wifisearch", 0.60 * WIDGET_GAIN) { genWifiSearch() } }
     }
 
     /** Обмен сигналами GPS: космический перелив (плавные глиссандо и каскад пентатоники). */
     fun gpsLink() {
-        if (enabled) playLazy { cached("gpslink", 0.55 * WIDGET_GAIN) { genGpsLink() } }
+        playLazy { cached("gpslink", 0.55 * WIDGET_GAIN) { genGpsLink() } }
     }
 
     /** Мелодичный мягкий звук кнопки «Поделиться координатами». */
     fun shareChime() {
-        if (enabled) playLazy { cached("share", 0.60 * WIDGET_GAIN) { genShareChime() } }
+        playLazy { cached("share", 0.60 * WIDGET_GAIN) { genShareChime() } }
     }
 
     /** Мягкий уникальный аккорд для плитки главного экрана (kind = 0..5). */
     fun tile(kind: Int) {
-        if (!enabled) return
         val k = kind.coerceIn(0, TILE_CHORDS.size - 1)
         playLazy { cached("tile$k", 0.50) { genTile(k) } }
     }
 
     /** Передача сигнала SOTA: плавный радиоимпульс от вышки и мягкий «приём» на телефоне. */
     fun dataTransfer() {
-        if (enabled) playLazy { cached("sota", 0.45 * WIDGET_GAIN) { genSotaPulse() } }
+        playLazy { cached("sota", 0.45 * WIDGET_GAIN) { genSotaPulse() } }
     }
 
     /**
@@ -290,12 +293,12 @@ object AudioEngine {
 
     /** Дед Мороз: низкое «Хо-Хо-Хо!» (синтез голоса, без речи и без «Happy New Year»). */
     fun hoHo() {
-        if (enabled) playLazy { cached("hoho") { genHoHo() } }
+        playLazy { cached("hoho") { genHoHo() } }
     }
 
     /** Звук отправки письма: мягкое стерео «а-ой». */
     fun icq() {
-        if (enabled) playLazy(stereo = true) { cachedStereo("icq") { genIcqStereo() } }
+        playLazy(stereo = true) { cachedStereo("icq") { genIcqStereo() } }
     }
 
     // ------------------------------------------------------- новые публичные звуки
@@ -305,52 +308,52 @@ object AudioEngine {
      * Начало и конец в нуле, поэтому повторные вызовы подряд стыкуются без щелчка.
      */
     fun playSleepAmbient() {
-        if (enabled) playLazy { pcmSleep() }
+        playLazy { pcmSleep() }
     }
 
     /** Пробуждение и первичное сканирование Wi-Fi: три мягких воздушных импульса в среднем регистре. */
     fun playWifiScan1() {
-        if (enabled) playLazy { pcmWifi1() }
+        playLazy { pcmWifi1() }
     }
 
     /** Повторное усиленное сканирование Wi-Fi: глубокий тёплый гармонический перелив. */
     fun playWifiScan2() {
-        if (enabled) playLazy { pcmWifi2() }
+        playLazy { pcmWifi2() }
     }
 
     /** «Кто в моей сети», первый поиск: мягкие цифровые переливы-«капельки» в стерео. */
     fun playLanScan1() {
-        if (enabled) playLazy(stereo = true) { pcmLan1() }
+        playLazy(stereo = true) { pcmLan1() }
     }
 
     /** «Кто в моей сети», дополнительный поиск: быстрый зигзаг в другой тональности + тёплая подложка. */
     fun playLanScan2() {
-        if (enabled) playLazy(stereo = true) { pcmLan2() }
+        playLazy(stereo = true) { pcmLan2() }
     }
 
     /** GPS: «получить Ваши координаты», ровно 7 секунд (космический стерео-перелив с эхом). */
     fun playGpsExchange1() {
-        if (enabled) playLazy(stereo = true) { pcmGps1() }
+        playLazy(stereo = true) { pcmGps1() }
     }
 
-    /** GPS: «повторить сигнал на землю», ровно 25 секунд (музыка к шоу «триангуляция»: три спутника вылетают через верх станции, круги, лазер, флаг, возвращение на базу). */
+    /** GPS: «повторить сигнал на землю», ровно 25 секунд (музыка к шоу «триангуляция»: главный даёт сигнал станции, три помощника вылетают через люк, круги, энергия главному, лазер, флаг, возвращение в станцию). */
     fun playGpsExchange2() {
-        if (enabled) playLazy(stereo = true) { pcmGps2() }
+        playLazy(stereo = true) { pcmGps2() }
     }
 
     /** GPS, сценарий 1 («получить Ваши координаты»): один спутник, ровно 10 секунд (другая тональность, чем у сценария 2). */
     fun playGpsScan1() {
-        if (enabled) playLazy(stereo = true) { pcmGps10() }
+        playLazy(stereo = true) { pcmGps10() }
     }
 
     /** Получение сигнала SOTA: мягкий округлый радиоимпульс. */
     fun playSotaReceive() {
-        if (enabled) playLazy { pcmSotaRx() }
+        playLazy { pcmSotaRx() }
     }
 
     /** Кнопка «нажми» (шутки на экране «Погода»): мягкий мелодичный перелив вверх, без резких звуков. */
     fun playJokeButton() {
-        if (enabled) playLazy { pcmJoke() }
+        playLazy { pcmJoke() }
     }
 
     // ------------------------------------------------------- музыка главного экрана
@@ -1597,41 +1600,47 @@ object AudioEngine {
         val l = DoubleArray(n)
         val r = DoubleArray(n)
         val pent = doubleArrayOf(293.66, 369.99, 440.00, 587.33, 739.99, 880.00)
-        // три спутника: главный (справа, 0.78), помощник слева (0.20) и помощник в центре (0.50)
-        val satPan = doubleArrayOf(0.78, 0.20, 0.50)
+        // четыре спутника: главный справа (0.78) и три помощника со станции (слева сверху, в центре, слева посередине)
+        val satPan = doubleArrayOf(0.78, 0.22, 0.50, 0.10)
         // подложка
         placed(l, r, 0.00, 24.6, 0.50) { addSwell(it, 0.0, 24.6, 196.00, 0.13) }   // G3
         placed(l, r, 0.00, 24.2, 0.50) { addSwell(it, 0.0, 24.2, 293.66, 0.09) }   // D4
         placed(l, r, 9.00, 11.00, 0.50) { addSwell(it, 0.0, 11.0, 246.94, 0.07) }  // B3, пока растут круги
-        // 0–2.4 с: вылет через верх станции по очереди (0.0, 0.4 и 0.8 с): у каждого взлетающий свист и тихая нота
-        val launchAt = doubleArrayOf(0.00, 0.40, 0.80)
-        val launchF = doubleArrayOf(196.00, 246.94, 293.66)
-        for (k in launchAt.indices) {
-            placedGlide(l, r, launchAt[k], satPan[k], launchF[k], launchF[k] * 2.0, 1.3, 0.16, 0.30, 0.80)
-            placedVelvet(l, r, launchAt[k] + 1.1, satPan[k], launchF[k] * 2.0, 1.3, 0.07, 0.10, 0.80)
-        }
-        // 0.35–2.2 с: три мягких «пинга» волн, уходящих в космос
+        // 0–1.4 с: главный спутник посылает сигнал на станцию — взлетающий тон и три мягких «пинга»
+        placedGlide(l, r, 0.00, 0.78, 196.00, 392.00, 1.4, 0.16, 0.50, 0.80)
         val ping = doubleArrayOf(440.00, 587.33, 739.99)
         for (k in ping.indices) {
-            placedPluck(l, r, 0.35 + 0.60 * k, 0.30 + 0.20 * k, ping[k], 1.8, 0.10, 2.6, 0.06)
+            placedPluck(l, r, 0.15 + 0.30 * k, 0.78 - 0.14 * k, ping[k], 1.6, 0.10, 2.6, 0.06)
         }
-        // 1.9–4.5 с: спутники расходятся по позициям — три тона раскрываются по панораме
-        val settleF = doubleArrayOf(392.00, 293.66, 349.23)
+        // 0.7–1.4 с: люк на верху станции открывается — низкий воздушный подъём и мягкий «щелчок» замка
+        placedGlide(l, r, 0.70, 0.75, 110.00, 330.00, 0.9, 0.09, 0.35, 0.50)
+        placedPluck(l, r, 1.30, 0.75, 392.00, 0.7, 0.08, 4.0, 0.03)
+        // 1.4–3.5 с: три помощника вылетают через люк по очереди (1.4, 1.8 и 2.2 с)
+        val outAt = doubleArrayOf(1.40, 1.80, 2.20)
+        val outF = doubleArrayOf(246.94, 293.66, 349.23)
+        for (k in outAt.indices) {
+            placedGlide(l, r, outAt[k], satPan[k + 1], outF[k], outF[k] * 2.0, 1.3, 0.14, 0.30, 0.80)
+            placedVelvet(l, r, outAt[k] + 1.1, satPan[k + 1], outF[k] * 2.0, 1.3, 0.07, 0.10, 0.80)
+        }
+        // 3.0–3.6 с: люк закрывается — мягкий нисходящий тон
+        placedGlide(l, r, 3.00, 0.75, 330.00, 110.00, 0.7, 0.07, 0.20, 0.50)
+        // 1.9–4.5 с: четыре спутника расходятся по позициям — тона раскрываются по панораме
+        val settleF = doubleArrayOf(392.00, 293.66, 349.23, 261.63)
         for (k in settleF.indices) {
-            placedGlide(l, r, 1.90 + 0.50 * k, satPan[k], settleF[k] * 0.75, settleF[k], 1.6, 0.10, 0.50, 0.90)
+            placedGlide(l, r, 1.90 + 0.45 * k, satPan[k], settleF[k] * 0.75, settleF[k], 1.6, 0.09, 0.50, 0.90)
         }
-        // 4.2–7.2 с: позиции заняты — общий мягкий аккорд из трёх нот
-        val gath = doubleArrayOf(196.00, 293.66, 392.00)
+        // 4.2–7.2 с: позиции заняты — общий мягкий аккорд из четырёх нот
+        val gath = doubleArrayOf(196.00, 293.66, 392.00, 587.33)
         for (k in gath.indices) {
-            placedVelvet(l, r, 4.20 + 0.05 * k, satPan[k], gath[k], 2.4, 0.09, 0.20, 1.40)
+            placedVelvet(l, r, 4.20 + 0.05 * k, satPan[k], gath[k], 2.4, 0.08, 0.20, 1.40)
         }
         for (k in gath.indices) {
-            placedVelvet(l, r, 6.40 + 0.04 * k, 0.5, gath[k], 1.9, 0.11, 0.18, 1.20)
+            placedVelvet(l, r, 6.40 + 0.04 * k, 0.5, gath[k], 1.9, 0.10, 0.18, 1.20)
         }
-        // 7.2–10 с: тройка на связи — тона расходятся по панораме
-        val spread = doubleArrayOf(440.00, 587.33, 739.99)
+        // 7.2–10 с: четвёрка на связи — тона расходятся по панораме
+        val spread = doubleArrayOf(440.00, 587.33, 739.99, 880.00)
         for (k in spread.indices) {
-            placedGlide(l, r, 7.20 + 0.20 * k, satPan[k], spread[k] * 0.5, spread[k], 2.4, 0.09, 0.60, 1.20)
+            placedGlide(l, r, 7.20 + 0.15 * k, satPan[k], spread[k] * 0.5, spread[k], 2.4, 0.08, 0.60, 1.20)
         }
         // 9.6–11.25 с: рождение кругов — по восходящему глиссандо на каждый из четырёх
         val capF = doubleArrayOf(293.66, 369.99, 440.00, 554.37)
@@ -1652,8 +1661,8 @@ object AudioEngine {
         // 14.5–17 с: «поправка часов» — две расстроенные ноты сходятся в унисон
         placedGlide(l, r, 14.50, 0.35, 440.00 * 1.06, 440.00, 2.5, 0.07, 0.60, 0.80)
         placedGlide(l, r, 14.50, 0.65, 440.00 * 0.94, 440.00, 2.5, 0.07, 0.60, 0.80)
-        // 15.8–18.3 с: помощники передают энергию главному — два глиссандо с краёв панорамы сходятся к центру
-        placedGlide(l, r, 15.80, 0.20, 330.00, 880.00, 2.5, 0.07, 0.80, 0.90)
+        // 15.8–18.3 с: два помощника одновременно передают энергию главному — два глиссандо сходятся к его стороне
+        placedGlide(l, r, 15.80, 0.22, 330.00, 880.00, 2.5, 0.07, 0.80, 0.90)
         placedGlide(l, r, 15.80, 0.50, 392.00, 990.00, 2.5, 0.06, 0.80, 0.90)
         // 17 с: круги сошлись в одной точке — светлый аккорд и «звоночек» прицела
         val lock = doubleArrayOf(293.66, 440.00, 587.33, 880.00)
@@ -1676,27 +1685,28 @@ object AudioEngine {
         for (k in warm.indices) {
             placedVelvet(l, r, 20.30 + 0.05 * k, 0.5, warm[k], 1.8, 0.11, 0.12, 1.00)
         }
-        // 21.6–23.2 с: спутники отходят от точек зависания — спокойный каскад вниз по панораме
-        val down = doubleArrayOf(880.00, 739.99, 587.33, 440.00, 369.99)
+        // 21.6–22.6 с: помощники отходят от точек зависания — спокойный каскад вниз по панораме
+        val down = doubleArrayOf(880.00, 739.99, 587.33)
         for (k in down.indices) {
             placedVelvet(l, r, 21.60 + 0.32 * k, 0.92 - 0.14 * k, down[k], 1.1, 0.08, 0.03, 0.60)
         }
-        // 23.2–24.9 с: возвращение на базу через верх станции: сначала центральный помощник (23.2 с),
-        // затем левый (23.55 с), последним главный (23.9 с); на каждом заходе — мягкий нисходящий свист
-        val backAt = doubleArrayOf(23.20, 23.55, 23.90)
-        val backPan = doubleArrayOf(0.50, 0.20, 0.78)
-        val backF = doubleArrayOf(880.00, 740.00, 660.00)
+        // 22.3–23.0 с: люк открывается для возвращения
+        placedGlide(l, r, 22.30, 0.75, 110.00, 330.00, 0.9, 0.08, 0.35, 0.50)
+        // 22.6–24.6 с: помощники возвращаются в станцию по очереди (22.6, 22.95 и 23.3 с), на каждом заходе — нисходящий свист
+        val backAt = doubleArrayOf(22.60, 22.95, 23.30)
+        val backPan = doubleArrayOf(0.10, 0.50, 0.22)
+        val backF = doubleArrayOf(740.00, 660.00, 587.33)
         for (k in backAt.indices) {
-            placedGlide(l, r, backAt[k], backPan[k], backF[k], backF[k] * 0.45, 1.0, 0.07, 0.20, 0.70)
+            placedGlide(l, r, backAt[k], backPan[k], backF[k], backF[k] * 0.45, 1.2, 0.07, 0.20, 0.80)
         }
-        // 23.6–25 с: финальный аккорд и глиссандо-«выдох»: все три спутника на базе
+        // 23.6–25 с: финальный аккорд и глиссандо-«выдох»: помощники дома, главный остаётся на орбите
         val fin = doubleArrayOf(293.66, 440.00, 587.33, 739.99)
         for (k in fin.indices) {
             placedVelvet(l, r, 23.60 + 0.04 * k, 0.5, fin[k], 1.35, 0.14 / (1.0 + 0.12 * k), 0.10, 0.85)
         }
         placedGlide(l, r, 23.70, 0.75, 392.00, 246.94, 1.25, 0.12, 0.40, 0.80)
-        // 24.22, 24.56 и 24.9 с: мягкие «щелчки» посадки — центральный, левый и главный спутники встали в слоты
-        val dockAt = doubleArrayOf(24.22, 24.56, 24.90)
+        // 23.9, 24.25 и 24.6 с: мягкие «щелчки» — помощники встали в слоты; 24.2–24.8 с люк закрывается
+        val dockAt = doubleArrayOf(23.90, 24.25, 24.60)
         val dockF = doubleArrayOf(293.66, 220.00, 146.83)
         for (k in dockAt.indices) {
             placedPluck(l, r, dockAt[k], backPan[k], dockF[k], 0.50, 0.08, 4.0, 0.03)
