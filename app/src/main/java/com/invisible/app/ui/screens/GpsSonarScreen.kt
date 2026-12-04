@@ -342,7 +342,7 @@ private fun GpsContent() {
 
     // Анимация + звук.
     // Режим 1: ровно 7 с (playGpsExchange1); если координат ещё нет, сигнал продолжает идти.
-    // Режим 2: ровно 25 с (playGpsExchange2): зов главного спутника, прилёт четырёх, круги сигналов, точка, лазер, флаг.
+    // Режим 2: ровно 25 с (playGpsExchange2): зов главного спутника, прилёт двух, круги сигналов, точка, лазер, флаг.
     LaunchedEffect(attempt) {
         if (attempt == 0) return@LaunchedEffect
         val mode = linkMode
@@ -660,8 +660,8 @@ private val GPS_SAT_COLORS = listOf(GPS_CYAN, GPS_VIOLET, GPS_GOLD, GPS_GREEN, G
 private const val GPS_SAT_SZ = 0.20f
 
 /**
- * Земля и объёмные спутники на Canvas (см. [drawGpsSatellite3D]): в сценарии 1 один, в сценарии 2 четыре
- * (главный всегда на орбите, три помощника вылетают со станции через люк на верху).
+ * Земля и объёмные спутники на Canvas (см. [drawGpsSatellite3D]): в сценарии 1 один, в сценарии 2 три
+ * (главный всегда на орбите напротив станции, два помощника вылетают вверх из люка на верху станции).
  *  - стартовый экран: Земля вращается, спутник летит по орбите над планетой и перед ней, за Землю не заходит;
  *    его можно крутить пальцем; лампа на верхушке мигает цветом точности GPS;
  *  - linkMode 1 (7 с): тарелка шлёт лучи к поверхности: конус света, спиральные лучи, волны;
@@ -775,10 +775,8 @@ private fun SatelliteEarthView(
                             endNow()
                         }
                     }
-                    // отдача при выстреле: нарастающая дрожь на зарядке, удар на выстреле, лёгкий толчок на попадании
+                    // вибрация только в момент, когда луч попал в Землю (на наведении и зарядке вибрации нет)
                     if (linkingNow && modeNow == 2 && !preroll && !giveUpNow && st - prevSt < 0.5f) {
-                        if (prevSt < GPS_CHARGE_T && st >= GPS_CHARGE_T) gpsVibrate(vibrator, GPS_VIB_CHARGE_T, GPS_VIB_CHARGE_A)
-                        if (prevSt < GPS_SHOT_T && st >= GPS_SHOT_T) gpsVibrate(vibrator, GPS_VIB_SHOT_T, GPS_VIB_SHOT_A)
                         if (prevSt < GPS_HIT_T && st >= GPS_HIT_T) gpsVibrate(vibrator, GPS_VIB_HIT_T, GPS_VIB_HIT_A)
                     }
                     showT.floatValue = st
@@ -976,28 +974,38 @@ private fun gpsSatAtH(orbit: Float, t: Float, above: Float, hover: GpsV3, hoverA
     return GpsSat(v, sc)
 }
 
-/** Сдвиг фаз четырёх спутников на общей орбите (доли оборота): главный и три помощника. */
-private val GPS_SAT_PHASE = floatArrayOf(0f, 0.25f, 0.50f, 0.75f)
+/** Сдвиг фаз трёх спутников на общей орбите (доли оборота): главный и два помощника. */
+private val GPS_SAT_PHASE = floatArrayOf(0f, 0.33f, 0.66f)
 
-/** Точки зависания в шоу: главный справа сверху, помощники слева сверху, над серединой Земли и слева посередине. */
+/**
+ * Точки зависания в шоу сценария 2. Станция стоит справа, поэтому главный спутник висит на противоположной
+ * стороне (слева сверху), а два помощника вылетают из люка и встают над серединой Земли и правее неё.
+ * Индекс 0 здесь — главный для сценария 2; в сценарии 1 он зависает справа (GPS_HOVER, см. [gpsHoverOf]).
+ */
 private val GPS_HOVERS = arrayOf(
-    GPS_HOVER, GpsV3(-0.96f, -1.10f, 0.55f), GpsV3(0.02f, -1.46f, 0.35f), GpsV3(-1.18f, -0.35f, 0.45f)
+    GpsV3(-0.98f, -1.10f, 0.55f), GpsV3(-0.12f, -1.50f, 0.40f), GpsV3(0.66f, -1.30f, 0.50f)
 )
 
-/** То же для сценария 1 (выше, чтобы не заходить на диск Земли). */
+/** То же, но выше (чтобы не заходить на диск Земли). */
 private val GPS_HOVERS_ABOVE = arrayOf(
-    GPS_HOVER_ABOVE, GpsV3(-0.85f, -1.55f, 0.50f), GpsV3(0.00f, -1.75f, 0.40f), GpsV3(-1.10f, -0.60f, 0.40f)
+    GpsV3(-0.85f, -1.55f, 0.50f), GpsV3(0.00f, -1.78f, 0.40f), GpsV3(0.78f, -1.58f, 0.45f)
 )
+
+/** Точка зависания спутника [i]: главный в сценарии 1 справа сверху, по мере появления станции уходит влево. */
+private fun gpsHoverOf(i: Int, stationK: Float, above: Boolean): GpsV3 {
+    val k = gpsSmooth(stationK)
+    val a = if (above) GPS_HOVER_ABOVE else GPS_HOVER
+    val b = if (above) GPS_HOVERS_ABOVE[i] else GPS_HOVERS[i]
+    if (i != 0) return b
+    return GpsV3(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k)
+}
 
 /** Цвета лучей помощников (два цвета на каждого из трёх). */
-private val GPS_HELPER_C1 = arrayOf(GPS_GOLD, GPS_GREEN, GPS_PINK)
-private val GPS_HELPER_C2 = arrayOf(GPS_PINK, GPS_VIOLET, GPS_CYAN)
+private val GPS_HELPER_C1 = arrayOf(GPS_GOLD, GPS_GREEN)
+private val GPS_HELPER_C2 = arrayOf(GPS_PINK, GPS_VIOLET)
 
 /** Люк: насколько выше маячка (в единицах модели станции) находится точка входа/выхода. */
 private const val GPS_GATE_ABOVE = 0.05f
-
-/** Высоты слотов помощников на оси станции (единицы модели станции): первый выше, остальные ниже. */
-private val GPS_SLOT_MODEL_Y = floatArrayOf(0.55f, 0.15f, -0.25f)
 
 /** Масштаб помощника внутри станции и коэффициент его размера относительно главного. */
 private const val GPS_SLOT_SCALE = 0.42f
@@ -1012,21 +1020,27 @@ private const val GPS_FLY_S = 1.3f
 private const val GPS_BACK_T0 = 22.6f
 private const val GPS_BACK_GAP = 0.35f
 
-/** Доля пути от слота до люка (подъём по оси станции); остальное — полёт от люка к орбите. */
+/** Доля пути на вертикальный подъём из люка строго вверх; остальное — полёт дугой к орбите. */
 private const val GPS_CLIMB_SHARE = 0.40f
 
-/** Прогресс помощника [h] (0..2) в шоу на секунде [t]: 0 — в слоте на станции, 1 — на орбите. */
+/** Высота вертикального подъёма над люком, в радиусах Земли (помощник выходит ровно вверх через верх станции). */
+private const val GPS_LIFT = 0.30f
+
+/** Доля пути, за которую помощник «вырастает» из люка (до этого его не видно: он внутри станции). */
+private const val GPS_EMERGE_SHARE = 0.22f
+
+/** Прогресс помощника [h] (0..1) в шоу на секунде [t]: 0 — внутри станции под люком, 1 — на орбите. */
 private fun gpsHelperF(h: Int, t: Float): Float {
     if (t < 0f) return 0f
     val up = ((t - (GPS_OUT_T0 + GPS_OUT_GAP * h)) / GPS_FLY_S).coerceIn(0f, 1f)
-    val down = ((t - (GPS_BACK_T0 + GPS_BACK_GAP * (2 - h))) / GPS_FLY_S).coerceIn(0f, 1f)
+    val down = ((t - (GPS_BACK_T0 + GPS_BACK_GAP * (1 - h))) / GPS_FLY_S).coerceIn(0f, 1f)
     return min(up, 1f - down)
 }
 
 /** 0 — все помощники на станции, до 1 — хотя бы один вылетел (маячок станции: зелёный → красный). */
 private fun gpsHelpersOut(t: Float): Float {
     var m = 0f
-    for (h in 0..2) m = max(m, gpsSmooth(gpsHelperF(h, t)))
+    for (h in 0..1) m = max(m, gpsSmooth(gpsHelperF(h, t)))
     return m
 }
 
@@ -1034,41 +1048,31 @@ private fun gpsHelpersOut(t: Float): Float {
 private fun gpsHatchOpen(t: Float): Float {
     if (t < 0f) return 0f
     val a = gpsSmooth((t - 0.7f) / 0.7f) * (1f - gpsSmooth((t - 3.0f) / 0.6f))
-    val b = gpsSmooth((t - 22.3f) / 0.7f) * (1f - gpsSmooth((t - 24.2f) / 0.6f))
+    val b = gpsSmooth((t - 22.3f) / 0.7f) * (1f - gpsSmooth((t - 24.4f) / 0.55f))
     return max(a, b)
 }
 
 /**
- * Путь помощника между станцией и орбитой, [f] от 0 (в слоте) до 1 (на орбите, точка [v]):
- * сначала вверх по оси станции до люка, затем дугой к орбите. Назад — тем же путём.
+ * Путь помощника между станцией и орбитой, [f] от 0 (внутри станции, под люком [top]) до 1 (на орбите, точка [v]):
+ * сначала строго вверх из люка на верху станции, затем дугой к орбите. Назад — тем же путём.
  */
-private fun gpsFlight(slot: GpsV3, top: GpsV3, v: GpsV3, f: Float): GpsV3 {
+private fun gpsFlight(top: GpsV3, v: GpsV3, f: Float): GpsV3 {
+    // точка над люком, в которую помощник выходит строго вверх
+    val lift = GpsV3(top.x, top.y - GPS_LIFT, top.z)
     if (f <= GPS_CLIMB_SHARE) {
         val k = gpsSmooth(f / GPS_CLIMB_SHARE)
-        return GpsV3(slot.x + (top.x - slot.x) * k, slot.y + (top.y - slot.y) * k, slot.z + (top.z - slot.z) * k)
+        return GpsV3(top.x, top.y - GPS_LIFT * k, top.z)
     }
     val k = gpsSmooth((f - GPS_CLIMB_SHARE) / (1f - GPS_CLIMB_SHARE))
-    val bump = 0.20f * sin(PI.toFloat() * k)
-    return GpsV3(top.x + (v.x - top.x) * k, top.y + (v.y - top.y) * k - bump, top.z + (v.z - top.z) * k)
+    val bump = 0.12f * sin(PI.toFloat() * k)
+    return GpsV3(lift.x + (v.x - lift.x) * k, lift.y + (v.y - lift.y) * k - bump, lift.z + (v.z - lift.z) * k)
 }
 
-// ---------------------------------------------------------------- отдача (вибрация) при выстреле лазера
+// ---------------------------------------------------------------- вибрация при попадании луча
 
-/** Секунды шоу: начало зарядки излучателя и выстрел (совпадают с анимацией и со звуком). */
-private const val GPS_CHARGE_T = 17.3f
-private const val GPS_SHOT_T = 18.3f
-
-/** Зарядка: нарастающая лёгкая дрожь (~0.7 с). */
-private val GPS_VIB_CHARGE_T = longArrayOf(0, 40, 60, 45, 55, 50, 45, 55, 40, 60, 35, 70, 30, 80)
-private val GPS_VIB_CHARGE_A = intArrayOf(0, 35, 0, 45, 0, 60, 0, 80, 0, 100, 0, 120, 0, 140)
-
-/** Выстрел: короткий удар и затухающий толчок. */
-private val GPS_VIB_SHOT_T = longArrayOf(0, 90, 30, 60)
-private val GPS_VIB_SHOT_A = intArrayOf(0, 200, 0, 110)
-
-/** Попадание: лёгкий толчок. */
-private val GPS_VIB_HIT_T = longArrayOf(0, 50, 40, 40)
-private val GPS_VIB_HIT_A = intArrayOf(0, 140, 0, 70)
+/** Попадание луча в Землю (GPS_HIT_T): короткий удар и два затухающих толчка. Больше нигде в шоу вибрации нет. */
+private val GPS_VIB_HIT_T = longArrayOf(0, 110, 35, 70, 35, 45)
+private val GPS_VIB_HIT_A = intArrayOf(0, 220, 0, 140, 0, 70)
 
 private fun gpsVibrator(ctx: Context): Vibrator? = try {
     if (Build.VERSION.SDK_INT >= 31) {
@@ -1842,20 +1846,18 @@ private fun DrawScope.drawSpace(
     val tilt = (tgtLat ?: 0f) * lockEff
     val earth = GpsEarth(c0, r, rot, tilt)
 
-    // четыре спутника: главный (0, всегда на орбите) и три помощника (1..3, только в сценарии 2). У каждого своя фаза
-    // на орбите и своя точка зависания в шоу; помощники живут в слотах станции и вылетают через люк на верху
+    // три спутника: главный (0, всегда на орбите) и два помощника (1..2, только в сценарии 2). У каждого своя фаза
+    // на орбите и своя точка зависания в шоу; помощники сидят внутри станции и вылетают вверх через люк на верху
     val satK = 1f - gpsSmooth(zoomT * 3f)
     val showT = if (mode == 2) t else -1f
     fun screen(v: GpsV3): Offset = Offset(c0.x + v.x * r0, c0.y + v.y * r0)
     val helperK = gpsSmooth(stationK)
-    val nSat = if (helperK > 0.02f) 4 else 1
+    val nSat = if (helperK > 0.02f) 3 else 1
 
-    // вход на станцию: над мачтой по оси станции; слоты стоят на оси друг под другом
+    // люк: над мачтой по оси станции; из него помощники выходят строго вверх
     val axisX = w * StationLayout.AXIS_X_FRAC
     val gateY = StationLayout.screenY(StationLayout.BEACON_MODEL_Y + GPS_GATE_ABOVE, h)
     val topV = GpsV3((axisX - c0.x) / r0, (gateY - c0.y) / r0, 0.3f)
-    fun slotV(hIdx: Int): GpsV3 =
-        GpsV3((axisX - c0.x) / r0, (StationLayout.screenY(GPS_SLOT_MODEL_Y[hIdx], h) - c0.y) / r0, 0.3f)
     // люк на верху станции: открывается, чтобы выпустить помощников, и снова, чтобы принять их
     val hatchOpen = gpsHatchOpen(showT)
     val helpersOut = gpsHelpersOut(showT)
@@ -1880,17 +1882,19 @@ private fun DrawScope.drawSpace(
     val foldK = if (mode == 2 && t >= 0f) 0.6f * gpsSmooth(t / 0.7f) * (1f - gpsSmooth((t - 1.0f) / 2.5f)) else 0f
     val chargeK = if (mode == 2 && t >= 0f) gpsSmooth((t - 17.3f) / 1.0f) * (1f - gpsSmooth((t - 19.4f) / 0.5f)) else 0f
 
-    val fleet = ArrayList<GpsFleetSat>(4)
+    val fleet = ArrayList<GpsFleetSat>(3)
     for (i in 0 until nSat) {
-        val so = gpsSatAtH(orbit - GPS_SAT_PHASE[i], showT, above, GPS_HOVERS[i], GPS_HOVERS_ABOVE[i])
+        val so = gpsSatAtH(orbit - GPS_SAT_PHASE[i], showT, above, gpsHoverOf(i, stationK, false), gpsHoverOf(i, stationK, true))
         val fi = if (i == 0) 1f else gpsHelperF(i - 1, showT)
         val fsm = gpsSmooth(fi)
-        val pos = if (i == 0) so.v else gpsFlight(slotV(i - 1), topV, so.v, fi)
-        val scI = if (i == 0) so.sc else (GPS_SLOT_SCALE + (so.sc - GPS_SLOT_SCALE) * fsm) * GPS_HELPER_SCALE
+        val pos = if (i == 0) so.v else gpsFlight(topV, so.v, fi)
+        // помощник вырастает из люка: пока он внутри станции, его не видно
+        val emK = if (i == 0) 1f else gpsSmooth(fi / GPS_EMERGE_SHARE)
+        val scI = (if (i == 0) so.sc else (GPS_SLOT_SCALE + (so.sc - GPS_SLOT_SCALE) * fsm) * GPS_HELPER_SCALE)
         val kI = if (i == 0) 1f else helperK
         val visI = if (i == 0) 1f else helperK * gpsSmooth((fi - 0.7f) / 0.3f)
         val pI = screen(pos)
-        val szI = r0 * GPS_SAT_SZ * scI * satK * kI
+        val szI = r0 * GPS_SAT_SZ * scI * satK * kI * emK
         val vlI = max(gpsLen(pos), 0.001f)
         val eDir = GpsV3(-pos.x / vlI, -pos.y / vlI, -pos.z / vlI)
         val rigI = GpsRig(pI, szI, sat.yaw + wake + i * 1.7f, sat.pitch, sat.roll, eDir)
@@ -1942,9 +1946,9 @@ private fun DrawScope.drawSpace(
                 val q = gpsSatAtH(
                     orbit - GPS_SAT_PHASE[i] - k * 0.045f * orbitRate,
                     if (showT < 0f) showT else showT - k * 0.045f,
-                    above, GPS_HOVERS[i], GPS_HOVERS_ABOVE[i]
+                    above, gpsHoverOf(i, stationK, false), gpsHoverOf(i, stationK, true)
                 )
-                val p = screen(if (i == 0) q.v else gpsFlight(slotV(i - 1), topV, q.v, fi))
+                val p = screen(if (i == 0) q.v else gpsFlight(topV, q.v, fi))
                 val f = (1f - k / (n + 1f)) * lf * fl.k
                 val col = neonColor((clock * 0.045f + k * 0.012f + i * 0.2f) % 1f)
                 drawLine(col.ga(0.30f * f * satK), prevP, p, 8f * u * f, cap = StrokeCap.Round)
@@ -2015,17 +2019,16 @@ private fun DrawScope.drawSpace(
                 drawGroundRipple(gi, clock, GPS_CYAN, scA)
                 drawPacket(gpsLerp(gp, emit, (t * 0.7f) % 1f), gp, GPS_GREEN, scA)
             }
-            // помощники ощупывают поверхность по той же спирали, лучи разведены по фазе на 90°, 180° и 270°;
-            // третий помощник держит луч до выстрела, а первые двое в это время передают энергию главному
+            // два помощника ощупывают поверхность по той же спирали, лучи разведены по фазе на 120° и 240°;
+            // перед выстрелом оба одновременно передают энергию главному
             val shrinkH = gpsSmooth((t - 9.4f) / 7.6f)
             val radH = 0.60f * (1f - shrinkH) + 0.03f
             val angH = t * 1.7f
-            val scA3 = gpsSmooth((t - 3.4f) / 0.7f) * (1f - gpsSmooth((t - 18.2f) / 0.6f)) * sg
             for (i in 1 until fleet.size) {
                 val hs = fleet[i]
-                val ha = (if (i == 3) scA3 else scA) * hs.vis
+                val ha = scA * hs.vis
                 if (ha < 0.01f) continue
-                val hAng = angH + twoPi * i / 4f
+                val hAng = angH + twoPi * i / 3f
                 val hgx = radH * cos(hAng)
                 val hgy = radH * sin(hAng) * 0.85f
                 val hgz = sqrt(max(0f, 1f - hgx * hgx - hgy * hgy))
@@ -2036,7 +2039,7 @@ private fun DrawScope.drawSpace(
                 drawCone(hs.emit, hp, 11f * u, hc1, 0.26f * ha)
                 drawHelixBeam(hs.emit, hp, clock + i, 4f * u, hc1, hc2, 0.75f * ha)
                 drawGroundRipple(hi, clock + 0.4f * i, hc1, ha)
-                drawPacket(gpsLerp(hp, hs.emit, (t * 0.7f + i / 4f) % 1f), hp, GPS_GREEN, ha)
+                drawPacket(gpsLerp(hp, hs.emit, (t * 0.7f + i / 3f) % 1f), hp, GPS_GREEN, ha)
             }
             val capA = gpsSmooth((t - 9.3f) / 0.6f) * (1f - gpsSmooth((t - 19.0f) / 1.6f)) * sg
             if (capA > 0.01f) {
@@ -2110,7 +2113,7 @@ private fun DrawScope.drawSpace(
             // два помощника одновременно передают энергию главному спутнику перед выстрелом
             val feedA = gpsSmooth((t - 15.8f) / 0.8f) * (1f - gpsSmooth((t - 19.0f) / 0.6f)) * sg
             if (feedA > 0.01f) {
-                for (i in 1 until min(3, fleet.size)) {
+                for (i in 1 until fleet.size) {
                     val hs = fleet[i]
                     val fa = feedA * hs.vis
                     val hc = GPS_HELPER_C1[i - 1]
@@ -2154,6 +2157,8 @@ private fun DrawScope.drawSpace(
     // спутник поверх всего
     if (satK > 0.05f) {
         for (fl in fleet.sortedBy { it.v.z }) {
+            // помощник, который ещё внутри станции, не рисуется
+            if (fl !== main && fl.sz < 1.5f) continue
             drawGpsSatellite3D(
                 fl.rig, clock, tw, accent, fl.unfold, sat.ringPh, sat.lamp, sat.lampRate, glowOn, beat,
                 if (fl === main) chargeK else 0f
