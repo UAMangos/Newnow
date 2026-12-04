@@ -64,7 +64,7 @@ private const val PAL = 8              // ступени палитры «ядр
 private const val BOLTS = 4            // молнии из ядра к поверхности на ударах
 private const val BOLT_SEG = 7
 private const val PLASMA_FULL_S = 30f     // за сколько секунд шар полностью становится плазменным
-private const val PLASMA_ARCS = 14        // сколько плазменных нитей в полностью плазменном шаре
+private const val PLASMA_ARCS = 20        // сколько плазменных нитей в полностью плазменном шаре
 private const val ARC_SEG = 8
 private const val ARC_BRANCH = 3
 
@@ -367,6 +367,9 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
         }
     }
 
+    // Шейдерный шар (Android 13+); на старых телефонах или при ошибке шейдера работает Canvas-вариант ниже
+    val ball = remember { PlasmaBallHandle.createOrNull() }
+
     // Графика создаётся один раз: связи между ближайшими точками считаются заранее
     val gfx = remember {
         val tmpPts = FloatArray(SPHERE_POINTS * 3)
@@ -405,7 +408,10 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
 
         // withGlow = false: без полноэкранного размытия (оно перерисовывалось каждый кадр и давало фризы);
         // свечение рисуют готовые маски-спрайты
-        NeonCanvas(Modifier.fillMaxSize(), 20.dp, withGlow = false) { glow ->
+        if (ball != null && !ball.failed) {
+            // Android 13+: шар рисует AGSL-шейдер (яркая плазма, непрозрачное стекло, мягкий пульс 3,6 с)
+            PlasmaBallLayer(ball, { time }, idle, SKIP_AFTER_S)
+        } else NeonCanvas(Modifier.fillMaxSize(), 20.dp, withGlow = false) { glow ->
             val t = time
             val u = 1.dp.toPx()
 
@@ -432,13 +438,13 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             if (gfx.lastTick != t) {
                 val dtk = if (gfx.lastTick < 0f) 0f else (t - gfx.lastTick).coerceIn(0f, 0.2f)
                 gfx.lastTick = t
-                gfx.tickAcc += dtk * (2.2f + 8.8f * mk)
+                gfx.tickAcc += dtk * (1.6f + 4.4f * mk)
             }
 
             val b1 = beat(phase, 0.20f, 0.100f) * mk   // бочка на каждую долю
             val b2 = beat(phase, 0.70f, 0.080f) * mk   // мягкий бас на слабой восьмой
             val intensity = maxOf(b1, 0.7f * b2, quiet * (0.12f + 0.30f * pb))
-            val scale = 1f + 0.035f * breath * mk + 0.075f * b1 + 0.04f * b2 + quiet * (-0.04f + 0.115f * pb)
+            val scale = 1f + 0.06f * breath * mk + 0.025f * b1 + 0.012f * b2 + quiet * (-0.04f + 0.115f * pb)
 
             // шар парит: плавный дрейф по кругу и лёгкая «подпрыгивающая» отдача на ударах
             val c = Offset(
@@ -484,8 +490,8 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                     gfx.sprite(cv, gfx.glow, c.x, c.y, rad, argb(col, a))
                 }
                 // тёмное стекло: центр шара глубокий индиго, свет остаётся на ободе, нитях и языках
-                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 1.06f, argb(0x08031E, 0.88f))
-                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.80f, argb(0x08031E, 0.55f))
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 1.06f, argb(0x08031E, 0.97f))
+                gfx.sprite(cv, gfx.glow, c.x, c.y, radius * 0.80f, argb(0x08031E, 0.80f))
             }
 
             // --- ядро атома: светящееся, бьётся вместе с сердцем ---
@@ -554,10 +560,10 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 val fadeIn = (plasma * 3f).coerceIn(0f, 1f)
                 lp.shader = null
                 lp.strokeWidth = (4.2f + 2.2f * intensity) * u
-                lp.color = argb(psI, 0.22f * fadeIn * pulseP.coerceAtMost(1.2f))
+                lp.color = argb(psI, 0.38f * fadeIn * pulseP.coerceAtMost(1.2f))
                 cv.drawLines(gfx.arcBuf, 0, na, lp)
                 lp.strokeWidth = 1.9f * u
-                lp.color = argb(pcI, 0.70f * fadeIn)
+                lp.color = argb(pcI, 0.95f * fadeIn)
                 cv.drawLines(gfx.arcBuf, 0, na, lp)
                 lp.strokeWidth = 0.9f * u
                 lp.color = argb(mixWhite(pcI, 0.6f), 0.90f * fadeIn)
