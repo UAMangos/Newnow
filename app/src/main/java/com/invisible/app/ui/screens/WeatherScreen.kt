@@ -85,6 +85,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.Typeface
 import androidx.compose.ui.unit.dp
@@ -516,26 +517,26 @@ private fun WeatherContent() {
                                 )
                             )
                             Spacer(Modifier.width(14.dp))
-                            Column {
-                                if (p.country.isNotBlank()) {
-                                    Text(
-                                        text = p.country,
-                                        style = clearStyle(20, FontWeight.SemiBold, Color.White, SerifFont)
-                                            .copy(letterSpacing = 0.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (p.city.isNotBlank()) {
+                                    FitText(
+                                        text = p.city,
+                                        style = clearStyle(26, FontWeight.Medium, Color.White, LabelFont),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                if (p.city.isNotBlank()) {
-                                    Text(
-                                        text = p.city,
-                                        style = clearStyle(15, FontWeight.Medium, Color.White.copy(alpha = 0.92f), LabelFont)
-                                            .copy(letterSpacing = 0.sp)
+                                if (p.country.isNotBlank()) {
+                                    FitText(
+                                        text = p.country,
+                                        style = clearStyle(20, FontWeight.Normal, Color.White.copy(alpha = 0.92f), SerifFont),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                                 if (p.district.isNotBlank()) {
-                                    Text(
+                                    FitText(
                                         text = p.district,
-                                        style = clearStyle(13, FontWeight.Normal, Color.White.copy(alpha = 0.70f), CondFont)
-                                            .copy(letterSpacing = 0.sp)
+                                        style = clearStyle(18, FontWeight.Normal, Color.White.copy(alpha = 0.80f), CondFont),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
@@ -573,9 +574,40 @@ private fun clearStyle(
 ) = TextStyle(
     fontFamily = font,
     color = color,
-    fontSize = (size * 1.12f).sp,
-    fontWeight = FontWeight.Normal
+    fontSize = size.sp,
+    fontWeight = FontWeight.Normal,
+    letterSpacing = 0.5.sp,
+    lineHeight = (size * 1.35f).sp,
+    shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 6f)
 )
+
+/**
+ * Однострочный текст с автоуменьшением: если строка не помещается (длинный район, крупный системный
+ * шрифт), размер плавно уменьшается до [minScale]; если и так не влезает, ставится многоточие.
+ */
+@Composable
+private fun FitText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    minScale: Float = 0.62f
+) {
+    var scale by remember(text, style.fontSize) { mutableFloatStateOf(1f) }
+    Text(
+        text = text,
+        style = style.copy(
+            fontSize = style.fontSize * scale,
+            lineHeight = style.lineHeight * scale
+        ),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+        onTextLayout = { r ->
+            if (r.hasVisualOverflow && scale > minScale) scale = (scale - 0.06f).coerceAtLeast(minScale)
+        }
+    )
+}
 
 /** Круглая неоновая кнопка. */
 @Composable
@@ -604,7 +636,7 @@ private fun RoundTipButton(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, style = clearStyle(14, FontWeight.SemiBold, Color.White, LabelFont))
+        Text(text, maxLines = 1, softWrap = false, style = clearStyle(16, FontWeight.SemiBold, Color.White, LabelFont))
     }
 }
 
@@ -674,14 +706,14 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "СОВЕТ СИНОПТИКА",
-                    style = clearStyle(11, FontWeight.Bold, c1, LabelFont).copy(letterSpacing = 0.sp)
+                    style = clearStyle(15, FontWeight.Bold, c1, LabelFont)
                 )
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = text,
-                style = clearStyle(16, FontWeight.Normal, Color.White, SerifFont)
-                    .copy(lineHeight = 23.sp, letterSpacing = 0.sp)
+                style = clearStyle(19, FontWeight.Normal, Color.White, SerifFont)
+                    .copy(lineHeight = 28.sp, letterSpacing = 0.4.sp)
             )
             Spacer(Modifier.height(12.dp))
             Box(
@@ -723,14 +755,16 @@ private fun DateTimeWidget() {
     ) {
         Text(
             text = timeFmt.format(date),
-            style = clearStyle(24, FontWeight.Light, Color.White, CondFont)
-                .copy(letterSpacing = 0.sp, fontFeatureSettings = "tnum")
+            maxLines = 1,
+            softWrap = false,
+            style = clearStyle(26, FontWeight.Light, Color.White, CondFont)
+                .copy(fontFeatureSettings = "tnum")
         )
-        Text(
+        FitText(
             text = dateFmt.format(date),
             modifier = Modifier.weight(1f).padding(start = 12.dp),
-            style = clearStyle(13, FontWeight.Medium, Color.White.copy(alpha = 0.80f), LabelFont)
-                .copy(letterSpacing = 0.sp, textAlign = TextAlign.End)
+            style = clearStyle(17, FontWeight.Medium, Color.White.copy(alpha = 0.88f), LabelFont)
+                .copy(textAlign = TextAlign.End)
         )
     }
 }
@@ -768,8 +802,10 @@ private fun WeatherHero(
     ) = TextStyle(
         fontFamily = font,
         color = Color.White,
-        fontSize = (size * 1.12f).sp,
+        fontSize = size.sp,
         fontWeight = FontWeight.Normal,
+        letterSpacing = 0.5.sp,
+        lineHeight = (size * 1.35f).sp,
         fontFeatureSettings = if (tabular) "tnum" else null,
         shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 2f), 6f)
     )
@@ -833,20 +869,25 @@ private fun WeatherHero(
         ) {
             Spacer(Modifier.weight(1f))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(tempText(w.tempC), style = shadowed(62, FontWeight.Light, font = DisplayFont).copy(letterSpacing = 0.sp))
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 7.dp)) {
-                    Text(
+                Text(tempText(w.tempC), style = shadowed(68, FontWeight.Light, font = DisplayFont))
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.weight(1f).padding(start = 12.dp, bottom = 6.dp)
+                ) {
+                    FitText(
                         WeatherTools.describe(w.code).lowercase(RU),
-                        style = shadowed(16, FontWeight.Medium).copy(textAlign = TextAlign.End)
+                        shadowed(24, FontWeight.Medium).copy(textAlign = TextAlign.End),
+                        Modifier.fillMaxWidth()
                     )
-                    Text(
+                    FitText(
                         "ощущается как ${tempText(w.feelsC)}",
-                        style = shadowed(13, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End)
+                        shadowed(18, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End),
+                        Modifier.fillMaxWidth()
                     )
-                    Text(
+                    FitText(
                         "ветер ${Math.round(w.windKmh)} км/ч",
-                        style = shadowed(13, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End)
+                        shadowed(18, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End),
+                        Modifier.fillMaxWidth()
                     )
                 }
             }
