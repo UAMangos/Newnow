@@ -10,7 +10,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +45,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +60,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +68,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -301,54 +302,97 @@ private class PhaseState(
 //  Спокойные волны главного экрана
 // ============================================================================
 
+private class WavesCache(
+    val u: Float,
+    val cx: Float,
+    val oy: Float,
+    val rMax: Float,
+    val radii: FloatArray,
+    val glow: Brush,
+    val ringWide: Stroke,
+    val ringMid: Stroke,
+    val ringThin: Stroke,
+    val iconWide: Stroke,
+    val iconThin: Stroke
+)
+
+private fun Density.buildWavesCache(w: Float, h: Float, color: Color): WavesCache {
+    val u = 1.dp.toPx()
+    val cx = w / 2f
+    val oy = h * 0.88f
+    val rMax = min(w * 0.46f, oy * 0.98f)
+    return WavesCache(
+        u = u, cx = cx, oy = oy, rMax = rMax,
+        radii = floatArrayOf(rMax * 0.20f, rMax * 0.36f, rMax * 0.52f),
+        // радиус 1: реальный размер задаётся масштабом при рисовании
+        glow = Brush.radialGradient(
+            listOf(color.copy(alpha = 0.55f), Color.Transparent),
+            center = Offset(cx, oy),
+            radius = 1f
+        ),
+        ringWide = Stroke(18f * u, cap = StrokeCap.Round),
+        ringMid = Stroke(8f * u, cap = StrokeCap.Round),
+        ringThin = Stroke(2f * u, cap = StrokeCap.Round),
+        iconWide = Stroke(12f * u, cap = StrokeCap.Round),
+        iconThin = Stroke(4f * u, cap = StrokeCap.Round)
+    )
+}
+
 @Composable
 private fun CalmWifiWaves(color: Color) {
     val clock = rememberClock()
     val accent = Color(0xFF6C8CFF)
-    Canvas(Modifier.fillMaxWidth().height(150.dp)) {
-        val t = clock.value
-        val u = 1.dp.toPx()
-        val cx = size.width / 2f
-        val oy = size.height * 0.88f
-        val rMax = min(size.width * 0.46f, oy * 0.98f)
-        val sway = 5f * sin(t / 3.1f * TWO_PI)
-
-        // расходящиеся кольца: неторопливо, с мягким появлением и затуханием
-        for (k in 0..3) {
-            val tt = ((t / 5.2f) + k / 4f) % 1f
-            val e = FastOutSlowInEasing.transform(tt)
-            val r = rMax * (0.18f + 0.82f * e)
-            val a = (1f - tt).pow(1.6f) * (tt * 6f).coerceAtMost(1f)
-            if (a > 0.01f) {
-                val col = colorLerp(color, accent, tt)
-                val tl = Offset(cx - r, oy - r)
-                val sz = Size(r * 2f, r * 2f)
-                val st = -145f + sway
-                drawArc(col.copy(alpha = 0.08f * a), st, 110f, false, tl, sz, style = Stroke(18f * u, cap = StrokeCap.Round))
-                drawArc(col.copy(alpha = 0.18f * a), st, 110f, false, tl, sz, style = Stroke(8f * u, cap = StrokeCap.Round))
-                drawArc(col.copy(alpha = 0.70f * a), st, 110f, false, tl, sz, style = Stroke(2f * u, cap = StrokeCap.Round))
+    Spacer(
+        Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .drawWithCache {
+                // кисти, Stroke и массивы строятся один раз на размер/цвет, а не на каждый кадр
+                val c = buildWavesCache(size.width, size.height, color)
+                onDrawBehind { drawCalmWaves(c, clock.value, color, accent) }
             }
-        }
+    )
+}
 
-        // значок Wi-Fi: «бегущая» яркость от точки наружу
-        val radii = floatArrayOf(rMax * 0.20f, rMax * 0.36f, rMax * 0.52f)
-        for (i in radii.indices) {
-            val r = radii[i]
-            val pulse = (0.5f + 0.5f * sin(TWO_PI * (t / 2.4f - i * 0.22f))).pow(2f)
-            val a = 0.30f + 0.70f * pulse
+private fun DrawScope.drawCalmWaves(c: WavesCache, t: Float, color: Color, accent: Color) {
+    val cx = c.cx
+    val oy = c.oy
+    val rMax = c.rMax
+    val sway = 5f * sin(t / 3.1f * TWO_PI)
+
+    // расходящиеся кольца: неторопливо, с мягким появлением и затуханием
+    for (k in 0..3) {
+        val tt = ((t / 5.2f) + k / 4f) % 1f
+        val e = FastOutSlowInEasing.transform(tt)
+        val r = rMax * (0.18f + 0.82f * e)
+        val a = (1f - tt).pow(1.6f) * (tt * 6f).coerceAtMost(1f)
+        if (a > 0.01f) {
+            val col = colorLerp(color, accent, tt)
             val tl = Offset(cx - r, oy - r)
             val sz = Size(r * 2f, r * 2f)
-            drawArc(color.copy(alpha = 0.15f * a), -140f, 100f, false, tl, sz, style = Stroke(12f * u, cap = StrokeCap.Round))
-            drawArc(colorLerp(color, Color.White, 0.25f * pulse).copy(alpha = a), -140f, 100f, false, tl, sz, style = Stroke(4f * u, cap = StrokeCap.Round))
+            val st = -145f + sway
+            drawArc(col.copy(alpha = 0.08f * a), st, 110f, false, tl, sz, style = c.ringWide)
+            drawArc(col.copy(alpha = 0.18f * a), st, 110f, false, tl, sz, style = c.ringMid)
+            drawArc(col.copy(alpha = 0.70f * a), st, 110f, false, tl, sz, style = c.ringThin)
         }
-        val breathe = 0.5f + 0.5f * sin(t / 2.4f * TWO_PI)
-        drawCircle(
-            Brush.radialGradient(listOf(color.copy(alpha = 0.55f), Color.Transparent), center = Offset(cx, oy), radius = (18f + 8f * breathe) * u),
-            radius = (18f + 8f * breathe) * u,
-            center = Offset(cx, oy)
-        )
-        drawCircle(colorLerp(color, Color.White, 0.5f), radius = 4.5f * u, center = Offset(cx, oy))
     }
+
+    // значок Wi-Fi: «бегущая» яркость от точки наружу
+    for (i in c.radii.indices) {
+        val r = c.radii[i]
+        val pulse = (0.5f + 0.5f * sin(TWO_PI * (t / 2.4f - i * 0.22f))).pow(2f)
+        val a = 0.30f + 0.70f * pulse
+        val tl = Offset(cx - r, oy - r)
+        val sz = Size(r * 2f, r * 2f)
+        drawArc(color.copy(alpha = 0.15f * a), -140f, 100f, false, tl, sz, style = c.iconWide)
+        drawArc(colorLerp(color, Color.White, 0.25f * pulse).copy(alpha = a), -140f, 100f, false, tl, sz, style = c.iconThin)
+    }
+    val breathe = 0.5f + 0.5f * sin(t / 2.4f * TWO_PI)
+    val center = Offset(cx, oy)
+    scale((18f + 8f * breathe) * c.u, (18f + 8f * breathe) * c.u, center) {
+        drawCircle(c.glow, 1f, center)
+    }
+    drawCircle(colorLerp(color, Color.White, 0.5f), radius = 4.5f * c.u, center = center)
 }
 
 // ============================================================================
@@ -376,6 +420,12 @@ internal fun VolumeButton(
     val sink by animateDpAsState(if (pressed) depth - 1.dp else 0.dp, tween(60), label = "btnSink")
     val shape = RoundedCornerShape(14.dp)
     val base = if (enabled) color else color.copy(alpha = 0.35f)
+    val faceBrush = remember(base) {
+        Brush.verticalGradient(listOf(lightenColor(base, 0.45f), base, darkenColor(base, 0.28f)))
+    }
+    val borderBrush = remember {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.08f)))
+    }
 
     Box(
         modifier = modifier.clickable(
@@ -399,26 +449,19 @@ internal fun VolumeButton(
                 .padding(bottom = depth)
                 .offset(y = sink)
                 .clip(shape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(lightenColor(base, 0.45f), base, darkenColor(base, 0.28f))
-                    ),
-                    shape
-                )
-                .border(
-                    1.dp,
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.08f))),
-                    shape
-                )
-                .drawBehind {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.38f), Color.Transparent),
-                            endY = size.height * 0.55f
-                        ),
-                        size = Size(size.width, size.height * 0.55f),
-                        cornerRadius = CornerRadius(14.dp.toPx())
+                .background(faceBrush, shape)
+                .border(1.dp, borderBrush, shape)
+                .drawWithCache {
+                    // блик: кисть и размеры строятся один раз на размер кнопки
+                    val hl = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.38f), Color.Transparent),
+                        endY = size.height * 0.55f
                     )
+                    val hlSize = Size(size.width, size.height * 0.55f)
+                    val hlRadius = CornerRadius(14.dp.toPx())
+                    onDrawBehind {
+                        drawRoundRect(brush = hl, size = hlSize, cornerRadius = hlRadius)
+                    }
                 }
                 .padding(horizontal = 20.dp, vertical = 11.dp),
             contentAlignment = Alignment.Center
@@ -440,6 +483,128 @@ internal fun VolumeButton(
 //  Роутер
 // ============================================================================
 
+private val ROUTER_ROOTS = floatArrayOf(0.16f, 0.50f, 0.84f)
+private val ROUTER_BASE_ANG = floatArrayOf(-20f, 0f, 20f)
+private val ROUTER_LENS = floatArrayOf(0.36f, 0.42f, 0.36f)
+
+/** Всё, что в роутере зависит только от размера и цветов: геометрия, кисти, пути, Stroke. */
+private class RouterCache(
+    val u: Float,
+    val w: Float,
+    val h: Float,
+    val fw: Float,
+    val fh: Float,
+    val dx: Float,
+    val dy: Float,
+    val fl: Float,
+    val ft: Float,
+    val glow: Brush,
+    val rightPath: Path,
+    val rightBrush: Brush,
+    val frontBrush: Brush,
+    val topPath: Path,
+    val topBrush: Brush,
+    val ledColors: Array<Color>,
+    val ledGlow: Array<Brush>,
+    val hinge: Array<Brush>,
+    val antBody: Array<Brush>,
+    val tipGlow: Brush,
+    val waveWide: Stroke,
+    val waveMid: Stroke,
+    val waveThin: Stroke,
+    val holoRing: Stroke,
+    val portRing: Stroke
+)
+
+private fun Density.buildRouterCache(w: Float, h: Float, color: Color, color2: Color): RouterCache {
+    val u = 1.dp.toPx()
+    val cx = w / 2f
+    val fw = w * 0.52f
+    val fh = h * 0.19f
+    val dx = w * 0.075f
+    val dy = h * 0.10f
+    val fl = cx - fw / 2f - dx / 2f
+    val ft = h * 0.70f
+    val ledY = ft + fh * 0.5f
+    val ledColors = arrayOf(color, color, Color(0xFF00FF9D), Color(0xFFFFB300))
+    val sw = 6f * u
+    return RouterCache(
+        u = u, w = w, h = h, fw = fw, fh = fh, dx = dx, dy = dy, fl = fl, ft = ft,
+        // свечение под роутером: прозрачность задаётся при рисовании
+        glow = Brush.radialGradient(
+            listOf(color, Color.Transparent),
+            center = Offset(cx, ft + fh + dy * 0.2f),
+            radius = fw * 0.75f
+        ),
+        rightPath = Path().apply {
+            moveTo(fl + fw, ft)
+            lineTo(fl + fw + dx, ft - dy)
+            lineTo(fl + fw + dx, ft - dy + fh)
+            lineTo(fl + fw, ft + fh)
+            close()
+        },
+        rightBrush = Brush.horizontalGradient(
+            listOf(Color(0xFF0C1622), Color(0xFF05090F)),
+            startX = fl + fw,
+            endX = fl + fw + dx
+        ),
+        frontBrush = Brush.verticalGradient(
+            listOf(Color(0xFF263B52), Color(0xFF0D1824)),
+            startY = ft,
+            endY = ft + fh
+        ),
+        topPath = Path().apply {
+            moveTo(fl, ft)
+            lineTo(fl + fw, ft)
+            lineTo(fl + fw + dx, ft - dy)
+            lineTo(fl + dx, ft - dy)
+            close()
+        },
+        topBrush = Brush.verticalGradient(
+            listOf(Color(0xFF6D8CAA), Color(0xFF30465C)),
+            startY = ft - dy,
+            endY = ft
+        ),
+        ledColors = ledColors,
+        ledGlow = Array(4) { i ->
+            val lx = fl + fw * (0.09f + 0.075f * i)
+            Brush.radialGradient(
+                listOf(ledColors[i].copy(alpha = 0.6f), Color.Transparent),
+                center = Offset(lx, ledY),
+                radius = 8f * u
+            )
+        },
+        hinge = Array(3) { i ->
+            val rx = fl + dx / 2f + fw * ROUTER_ROOTS[i]
+            val ry = ft - dy / 2f
+            Brush.radialGradient(
+                listOf(Color(0xFFB7CBDD), Color(0xFF2A3C4F)),
+                center = Offset(rx - 1.5f * u, ry - 1.5f * u),
+                radius = 7f * u
+            )
+        },
+        antBody = Array(3) { i ->
+            val rx = fl + dx / 2f + fw * ROUTER_ROOTS[i]
+            Brush.horizontalGradient(
+                listOf(Color(0xFF16222F), Color(0xFF86A9C6), Color(0xFF16222F)),
+                startX = rx - sw / 2f,
+                endX = rx + sw / 2f
+            )
+        },
+        // свечение на кончике антенны: центр в (0,0), на кадре сдвигается через translate
+        tipGlow = Brush.radialGradient(
+            listOf(colorLerp(color, color2, 0.5f).copy(alpha = 0.9f), Color.Transparent),
+            center = Offset.Zero,
+            radius = 16f * u
+        ),
+        waveWide = Stroke(16f * u, cap = StrokeCap.Round),
+        waveMid = Stroke(8f * u, cap = StrokeCap.Round),
+        waveThin = Stroke(2.2f * u, cap = StrokeCap.Round),
+        holoRing = Stroke(1.3f * u),
+        portRing = Stroke(0.8f * u)
+    )
+}
+
 /**
  * Объёмный роутер на Canvas. При scanning = true антенны плавно выдвигаются вверх,
  * слегка покачиваются и посылают широкие мягкие цветные волны.
@@ -458,7 +623,7 @@ internal fun RouterScanView(
     sizeScale: Float = 1f,
     baseHeight: Dp = 230.dp
 ) {
-    val ext by animateFloatAsState(
+    val ext = animateFloatAsState(
         targetValue = if (scanning) 1f else 0f,
         animationSpec = tween(1100, easing = FastOutSlowInEasing),
         label = "antennas"
@@ -466,7 +631,7 @@ internal fun RouterScanView(
     val clock = rememberClock()
     val phase = rememberPhase((1f / 2.8f) * (1f + 0.65f * boost))
     val c2 = if (color2 == Color.Unspecified) color else color2
-    Canvas(
+    Spacer(
         modifier = modifier
             .fillMaxWidth()
             .height(baseHeight)
@@ -476,22 +641,24 @@ internal fun RouterScanView(
                 scaleY = s
                 transformOrigin = TransformOrigin(0.5f, 0.75f)
             }
-    ) {
-        drawRouter(ext, phase.value, clock.value, boost, color, c2)
-    }
+            .drawWithCache {
+                val c = buildRouterCache(size.width, size.height, color, c2)
+                onDrawBehind { drawRouter(c, ext.value, phase.value, clock.value, boost, color, c2) }
+            }
+    )
 }
 
-private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Float, color: Color, color2: Color) {
-    val u = 1.dp.toPx()
-    val w = size.width
-    val h = size.height
+private fun DrawScope.drawRouter(c: RouterCache, ext: Float, phase: Float, t: Float, boost: Float, color: Color, color2: Color) {
+    val u = c.u
+    val w = c.w
+    val h = c.h
     val cx = w / 2f
-    val fw = w * 0.52f
-    val fh = h * 0.19f
-    val dx = w * 0.075f
-    val dy = h * 0.10f
-    val fl = cx - fw / 2f - dx / 2f
-    val ft = h * 0.70f
+    val fw = c.fw
+    val fh = c.fh
+    val dx = c.dx
+    val dy = c.dy
+    val fl = c.fl
+    val ft = c.ft
     val wig = (t / 1.9f) % 1f
     val blink = (t / 1.2f) % 1f
     val breath = 0.5f - 0.5f * cos(t / 4.0f * TWO_PI)
@@ -513,22 +680,19 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
                 val col = colorLerp(color, color2, tt)
                 val tl = Offset(ox - r, oy - r)
                 val sz = Size(r * 2f, r * 2f)
-                drawArc(col.copy(alpha = 0.10f * a), startAng, sweep, false, tl, sz, style = Stroke(16f * u, cap = StrokeCap.Round))
-                drawArc(col.copy(alpha = 0.20f * a), startAng, sweep, false, tl, sz, style = Stroke(8f * u, cap = StrokeCap.Round))
-                drawArc(col.copy(alpha = 0.75f * a), startAng, sweep, false, tl, sz, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+                drawArc(col.copy(alpha = 0.10f * a), startAng, sweep, false, tl, sz, style = c.waveWide)
+                drawArc(col.copy(alpha = 0.20f * a), startAng, sweep, false, tl, sz, style = c.waveMid)
+                drawArc(col.copy(alpha = 0.75f * a), startAng, sweep, false, tl, sz, style = c.waveThin)
             }
         }
     }
 
     // --- свечение под роутером ---
     drawOval(
-        brush = Brush.radialGradient(
-            listOf(color.copy(alpha = 0.20f + 0.15f * ext), Color.Transparent),
-            center = Offset(cx, ft + fh + dy * 0.2f),
-            radius = fw * 0.75f
-        ),
+        brush = c.glow,
         topLeft = Offset(cx - fw * 0.8f, ft + fh - dy * 0.35f),
-        size = Size(fw * 1.6f, dy * 1.5f)
+        size = Size(fw * 1.6f, dy * 1.5f),
+        alpha = 0.20f + 0.15f * ext
     )
 
     // --- голографическая подставка и парящие частицы ---
@@ -540,7 +704,7 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
                 color2.copy(alpha = (0.10f + 0.24f * ext) * (1f - 0.25f * k)),
                 Offset(cx - rr, pcy - rr * 0.16f),
                 Size(rr * 2f, rr * 0.32f),
-                style = Stroke(1.3f * u)
+                style = c.holoRing
             )
         }
         val n = 14
@@ -559,31 +723,14 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
         }
     }
 
-    // --- корпус: правая грань, лицевая, верхняя ---
-    val right = Path().apply {
-        moveTo(fl + fw, ft)
-        lineTo(fl + fw + dx, ft - dy)
-        lineTo(fl + fw + dx, ft - dy + fh)
-        lineTo(fl + fw, ft + fh)
-        close()
-    }
-    drawPath(
-        right,
-        Brush.horizontalGradient(listOf(Color(0xFF0C1622), Color(0xFF05090F)), startX = fl + fw, endX = fl + fw + dx)
-    )
+    // --- корпус: правая грань, лицевая, верхняя (пути и кисти из кэша) ---
+    drawPath(c.rightPath, c.rightBrush)
     drawRect(
-        brush = Brush.verticalGradient(listOf(Color(0xFF263B52), Color(0xFF0D1824)), startY = ft, endY = ft + fh),
+        brush = c.frontBrush,
         topLeft = Offset(fl, ft),
         size = Size(fw, fh)
     )
-    val top = Path().apply {
-        moveTo(fl, ft)
-        lineTo(fl + fw, ft)
-        lineTo(fl + fw + dx, ft - dy)
-        lineTo(fl + dx, ft - dy)
-        close()
-    }
-    drawPath(top, Brush.verticalGradient(listOf(Color(0xFF6D8CAA), Color(0xFF30465C)), startY = ft - dy, endY = ft))
+    drawPath(c.topPath, c.topBrush)
     // вентиляционные прорези на крышке
     for (i in 1..3) {
         val f = i / 4f
@@ -603,7 +750,6 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
 
     // светодиоды: при сканировании «бегут», во сне медленно «дышат»
     val ledY = ft + fh * 0.5f
-    val ledCols = listOf(color, color, Color(0xFF00FF9D), Color(0xFFFFB300))
     for (i in 0..3) {
         val lx = fl + fw * (0.09f + 0.075f * i)
         val b = if (ext > 0.5f) {
@@ -612,12 +758,8 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
         } else {
             0.12f + 0.30f * breath
         }
-        drawCircle(
-            Brush.radialGradient(listOf(ledCols[i].copy(alpha = 0.6f * b), Color.Transparent), center = Offset(lx, ledY), radius = 8f * u),
-            radius = 8f * u,
-            center = Offset(lx, ledY)
-        )
-        drawCircle(ledCols[i].copy(alpha = 0.35f + 0.65f * b), radius = 2.4f * u, center = Offset(lx, ledY))
+        drawCircle(c.ledGlow[i], radius = 8f * u, center = Offset(lx, ledY), alpha = b)
+        drawCircle(c.ledColors[i].copy(alpha = 0.35f + 0.65f * b), radius = 2.4f * u, center = Offset(lx, ledY))
     }
     // порты справа на лицевой грани
     for (i in 0..2) {
@@ -633,34 +775,23 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
             topLeft = Offset(px, ledY - 5f * u),
             size = Size(fw * 0.09f, 10f * u),
             cornerRadius = CornerRadius(2f * u),
-            style = Stroke(0.8f * u)
+            style = c.portRing
         )
     }
 
     // --- антенны ---
-    val roots = floatArrayOf(0.16f, 0.50f, 0.84f)
-    val baseAng = floatArrayOf(-20f, 0f, 20f)
-    val lens = floatArrayOf(0.36f, 0.42f, 0.36f)
     for (i in 0..2) {
-        val rx = fl + dx / 2f + fw * roots[i]
+        val rx = fl + dx / 2f + fw * ROUTER_ROOTS[i]
         val ry = ft - dy / 2f
-        val ang = baseAng[i] + sin(wig * TWO_PI + i * 1.7f) * (4f + 3f * boost) * ext
-        val len = h * lens[i] * ext
+        val ang = ROUTER_BASE_ANG[i] + sin(wig * TWO_PI + i * 1.7f) * (4f + 3f * boost) * ext
+        val len = h * ROUTER_LENS[i] * ext
         // шарнир
-        drawCircle(
-            Brush.radialGradient(listOf(Color(0xFFB7CBDD), Color(0xFF2A3C4F)), center = Offset(rx - 1.5f * u, ry - 1.5f * u), radius = 7f * u),
-            radius = 6f * u,
-            center = Offset(rx, ry)
-        )
+        drawCircle(c.hinge[i], radius = 6f * u, center = Offset(rx, ry))
         if (len > 2f * u) {
             rotate(ang, pivot = Offset(rx, ry)) {
                 val sw = 6f * u
                 drawRoundRect(
-                    Brush.horizontalGradient(
-                        listOf(Color(0xFF16222F), Color(0xFF86A9C6), Color(0xFF16222F)),
-                        startX = rx - sw / 2f,
-                        endX = rx + sw / 2f
-                    ),
+                    c.antBody[i],
                     topLeft = Offset(rx - sw / 2f, ry - len),
                     size = Size(sw, len),
                     cornerRadius = CornerRadius(sw / 2f)
@@ -670,13 +801,10 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
                     val y = ry - len * s / 4f
                     drawLine(Color.Black.copy(alpha = 0.35f), Offset(rx - sw / 2f, y), Offset(rx + sw / 2f, y), strokeWidth = 1f * u)
                 }
-                val tip = Offset(rx, ry - len)
-                drawCircle(
-                    Brush.radialGradient(listOf(colorLerp(color, color2, 0.5f).copy(alpha = 0.9f * waveOn), Color.Transparent), center = tip, radius = 16f * u),
-                    radius = 16f * u,
-                    center = tip
-                )
-                drawCircle(Color.White.copy(alpha = 0.4f + 0.6f * waveOn), radius = 3f * u, center = tip)
+                translate(rx, ry - len) {
+                    drawCircle(c.tipGlow, radius = 16f * u, center = Offset.Zero, alpha = waveOn)
+                }
+                drawCircle(Color.White.copy(alpha = 0.4f + 0.6f * waveOn), radius = 3f * u, center = Offset(rx, ry - len))
             }
         }
     }
@@ -685,6 +813,111 @@ private fun DrawScope.drawRouter(ext: Float, phase: Float, t: Float, boost: Floa
 // ============================================================================
 //  Сканер сети (для «кто в моей сети»): купол на платформе, орбиты, лучи, узлы
 // ============================================================================
+
+/** Всё, что в сканере зависит только от размера и цветов. */
+private class ScannerCache(
+    val u: Float,
+    val w: Float,
+    val h: Float,
+    val pw: Float,
+    val ph: Float,
+    val thk: Float,
+    val platformY: Float,
+    val cy: Float,
+    val dr: Float,
+    val dcy: Float,
+    val glow: Brush,
+    val sweep1: Brush,
+    val sweep2: Brush,
+    val steelTop: Brush,
+    val platSide: Brush,
+    val dome: Brush,
+    val core: Brush,
+    val shine: Brush,
+    val nodeGlow: Array<Brush>,
+    val ringWide: Stroke,
+    val ringThin: Stroke,
+    val platRim: Stroke,
+    val equator: Stroke,
+    val domeRim: Stroke
+)
+
+private fun Density.buildScannerCache(w: Float, h: Float, color: Color, color2: Color): ScannerCache {
+    val u = 1.dp.toPx()
+    val cx = w / 2f
+    val pw = w * 0.46f
+    val ph = pw * 0.30f
+    val thk = h * 0.05f
+    val platformY = h * 0.70f
+    val cy = platformY + ph / 2f
+    val dr = pw * 0.30f
+    val dcx = cx
+    val dcy = cy - dr * 0.80f
+    val pivot = Offset(cx, cy)
+    return ScannerCache(
+        u = u, w = w, h = h, pw = pw, ph = ph, thk = thk, platformY = platformY, cy = cy, dr = dr, dcy = dcy,
+        glow = Brush.radialGradient(
+            listOf(color, Color.Transparent),
+            center = Offset(cx, cy + thk),
+            radius = pw * 1.1f
+        ),
+        sweep1 = Brush.sweepGradient(
+            0f to Color.Transparent,
+            0.78f to Color.Transparent,
+            1f to color.copy(alpha = 0.55f),
+            center = pivot
+        ),
+        sweep2 = Brush.sweepGradient(
+            0f to Color.Transparent,
+            0.80f to Color.Transparent,
+            1f to color2.copy(alpha = 0.50f),
+            center = pivot
+        ),
+        steelTop = Brush.verticalGradient(
+            listOf(Color(0xFF5A748C), Color(0xFF22344A)),
+            startY = platformY,
+            endY = platformY + ph
+        ),
+        platSide = Brush.horizontalGradient(
+            listOf(Color(0xFF0A121C), Color(0xFF2B4058), Color(0xFF0A121C)),
+            startX = cx - pw / 2f,
+            endX = cx + pw / 2f
+        ),
+        dome = Brush.radialGradient(
+            listOf(Color(0xFF8FAAC4), Color(0xFF2A3E55), Color(0xFF0B1420)),
+            center = Offset(dcx - dr * 0.35f, dcy - dr * 0.40f),
+            radius = dr * 1.35f
+        ),
+        // ядро: общая прозрачность (corePulse) задаётся при рисовании
+        core = Brush.radialGradient(
+            listOf(
+                colorLerp(color, Color.White, 0.4f),
+                color.copy(alpha = 0.4f),
+                Color.Transparent
+            ),
+            center = Offset(dcx, dcy),
+            radius = dr * 0.95f
+        ),
+        shine = Brush.radialGradient(
+            listOf(Color.White.copy(alpha = 0.35f), Color.Transparent),
+            center = Offset(dcx - dr * 0.4f, dcy - dr * 0.5f),
+            radius = dr * 0.5f
+        ),
+        // свечение узла: центр в (0,0), на кадре сдвигается через translate; 4 оттенка по i % 4
+        nodeGlow = Array(4) { k ->
+            Brush.radialGradient(
+                listOf(colorLerp(color, color2, k / 3f).copy(alpha = 0.7f), Color.Transparent),
+                center = Offset.Zero,
+                radius = 11f * u
+            )
+        },
+        ringWide = Stroke(12f * u),
+        ringThin = Stroke(2f * u),
+        platRim = Stroke(1.5f * u),
+        equator = Stroke(1.2f * u),
+        domeRim = Stroke(1.4f * u)
+    )
+}
 
 @Composable
 internal fun NetworkScannerView(
@@ -696,7 +929,7 @@ internal fun NetworkScannerView(
     sizeScale: Float = 1f,
     baseHeight: Dp = 260.dp
 ) {
-    val ext by animateFloatAsState(
+    val ext = animateFloatAsState(
         targetValue = if (scanning) 1f else 0f,
         animationSpec = tween(1100, easing = FastOutSlowInEasing),
         label = "scannerWake"
@@ -704,7 +937,7 @@ internal fun NetworkScannerView(
     val clock = rememberClock()
     val phase = rememberPhase((1f / 2.6f) * (1f + 0.8f * boost))
     val c2 = if (color2 == Color.Unspecified) color else color2
-    Canvas(
+    Spacer(
         modifier = modifier
             .fillMaxWidth()
             .height(baseHeight)
@@ -714,33 +947,31 @@ internal fun NetworkScannerView(
                 scaleY = s
                 transformOrigin = TransformOrigin(0.5f, 0.75f)
             }
-    ) {
-        drawScanner(ext, phase.value, clock.value, boost, color, c2)
-    }
+            .drawWithCache {
+                val c = buildScannerCache(size.width, size.height, color, c2)
+                onDrawBehind { drawScanner(c, ext.value, phase.value, clock.value, boost, color, c2) }
+            }
+    )
 }
 
-private fun DrawScope.drawScanner(ext: Float, phase: Float, t: Float, boost: Float, color: Color, color2: Color) {
-    val u = 1.dp.toPx()
-    val w = size.width
-    val h = size.height
+private fun DrawScope.drawScanner(c: ScannerCache, ext: Float, phase: Float, t: Float, boost: Float, color: Color, color2: Color) {
+    val u = c.u
+    val w = c.w
     val cx = w / 2f
-    val pw = w * 0.46f
-    val ph = pw * 0.30f
-    val thk = h * 0.05f
-    val platformY = h * 0.70f
-    val cy = platformY + ph / 2f            // центр плоскости орбит
+    val pw = c.pw
+    val ph = c.ph
+    val thk = c.thk
+    val platformY = c.platformY
+    val cy = c.cy
     val squash = 0.30f
     val breath = 0.5f - 0.5f * cos(t / 4.0f * TWO_PI)
 
     // свечение под платформой
     drawOval(
-        brush = Brush.radialGradient(
-            listOf(color.copy(alpha = 0.18f + 0.22f * ext), Color.Transparent),
-            center = Offset(cx, cy + thk),
-            radius = pw * 1.1f
-        ),
+        brush = c.glow,
         topLeft = Offset(cx - pw * 1.1f, cy - ph * 0.9f),
-        size = Size(pw * 2.2f, ph * 2.4f)
+        size = Size(pw * 2.2f, ph * 2.4f),
+        alpha = 0.18f + 0.22f * ext
     )
 
     // --- расходящиеся кольца в плоскости платформы ---
@@ -753,8 +984,8 @@ private fun DrawScope.drawScanner(ext: Float, phase: Float, t: Float, boost: Flo
                 val col = colorLerp(color, color2, tt)
                 val tl = Offset(cx - rr, cy - rr * squash)
                 val sz = Size(rr * 2f, rr * 2f * squash)
-                drawOval(col.copy(alpha = 0.10f * a), tl, sz, style = Stroke(12f * u))
-                drawOval(col.copy(alpha = 0.80f * a), tl, sz, style = Stroke(2f * u))
+                drawOval(col.copy(alpha = 0.10f * a), tl, sz, style = c.ringWide)
+                drawOval(col.copy(alpha = 0.80f * a), tl, sz, style = c.ringThin)
             }
         }
         // вращающийся луч (в усиленном режиме — два, второй другого цвета)
@@ -762,48 +993,29 @@ private fun DrawScope.drawScanner(ext: Float, phase: Float, t: Float, boost: Flo
         val pivot = Offset(cx, cy)
         scale(1f, squash, pivot) {
             rotate((t * (90f + 80f * boost)) % 360f, pivot) {
-                drawCircle(
-                    Brush.sweepGradient(
-                        0f to Color.Transparent,
-                        0.78f to Color.Transparent,
-                        1f to color.copy(alpha = 0.55f * ext),
-                        center = pivot
-                    ),
-                    sweepR,
-                    pivot
-                )
+                drawCircle(c.sweep1, sweepR, pivot, alpha = ext)
             }
             if (boost > 0.01f) {
                 rotate((t * (90f + 80f * boost) + 180f) % 360f, pivot) {
-                    drawCircle(
-                        Brush.sweepGradient(
-                            0f to Color.Transparent,
-                            0.80f to Color.Transparent,
-                            1f to color2.copy(alpha = 0.50f * ext * boost),
-                            center = pivot
-                        ),
-                        sweepR,
-                        pivot
-                    )
+                    drawCircle(c.sweep2, sweepR, pivot, alpha = ext * boost)
                 }
             }
         }
     }
 
     // --- платформа ---
-    val steelTop = Brush.verticalGradient(listOf(Color(0xFF5A748C), Color(0xFF22344A)), startY = platformY, endY = platformY + ph)
     drawOval(Color(0xFF070D14), Offset(cx - pw / 2f, platformY + thk), Size(pw, ph))
     drawRect(
-        Brush.horizontalGradient(listOf(Color(0xFF0A121C), Color(0xFF2B4058), Color(0xFF0A121C)), startX = cx - pw / 2f, endX = cx + pw / 2f),
+        c.platSide,
         Offset(cx - pw / 2f, cy),
         Size(pw, thk)
     )
-    drawOval(steelTop, Offset(cx - pw / 2f, platformY), Size(pw, ph))
+    drawOval(c.steelTop, Offset(cx - pw / 2f, platformY), Size(pw, ph))
     drawOval(
         color.copy(alpha = 0.35f + 0.45f * ext),
         Offset(cx - pw / 2f, platformY),
         Size(pw, ph),
-        style = Stroke(1.5f * u)
+        style = c.platRim
     )
     drawOval(
         Color.Black.copy(alpha = 0.35f),
@@ -812,46 +1024,22 @@ private fun DrawScope.drawScanner(ext: Float, phase: Float, t: Float, boost: Flo
     )
 
     // --- купол ---
-    val dr = pw * 0.30f
+    val dr = c.dr
     val dcx = cx
-    val dcy = cy - dr * 0.80f
+    val dcy = c.dcy
     val corePulse = if (ext > 0.5f) 0.55f + 0.45f * (0.5f + 0.5f * sin(t * 5f)) else 0.10f + 0.22f * breath
-    drawCircle(
-        Brush.radialGradient(
-            listOf(Color(0xFF8FAAC4), Color(0xFF2A3E55), Color(0xFF0B1420)),
-            center = Offset(dcx - dr * 0.35f, dcy - dr * 0.40f),
-            radius = dr * 1.35f
-        ),
-        dr,
-        Offset(dcx, dcy)
-    )
+    drawCircle(c.dome, dr, Offset(dcx, dcy))
     // ядро внутри стекла
-    drawCircle(
-        Brush.radialGradient(
-            listOf(colorLerp(color, Color.White, 0.4f).copy(alpha = corePulse), color.copy(alpha = corePulse * 0.4f), Color.Transparent),
-            center = Offset(dcx, dcy),
-            radius = dr * 0.95f
-        ),
-        dr * 0.95f,
-        Offset(dcx, dcy)
-    )
+    drawCircle(c.core, dr * 0.95f, Offset(dcx, dcy), alpha = corePulse)
     // экватор и блик
     drawOval(
         Color.White.copy(alpha = 0.18f),
         Offset(dcx - dr, dcy - dr * 0.22f),
         Size(dr * 2f, dr * 0.44f),
-        style = Stroke(1.2f * u)
+        style = c.equator
     )
-    drawCircle(
-        Brush.radialGradient(
-            listOf(Color.White.copy(alpha = 0.35f), Color.Transparent),
-            center = Offset(dcx - dr * 0.4f, dcy - dr * 0.5f),
-            radius = dr * 0.5f
-        ),
-        dr * 0.5f,
-        Offset(dcx - dr * 0.4f, dcy - dr * 0.5f)
-    )
-    drawCircle(color.copy(alpha = 0.45f + 0.40f * ext), dr, Offset(dcx, dcy), style = Stroke(1.4f * u))
+    drawCircle(c.shine, dr * 0.5f, Offset(dcx - dr * 0.4f, dcy - dr * 0.5f))
+    drawCircle(color.copy(alpha = 0.45f + 0.40f * ext), dr, Offset(dcx, dcy), style = c.domeRim)
 
     // --- узлы сети, вращающиеся вокруг (в усиленном режиме их больше) ---
     if (ext > 0.01f) {
@@ -868,11 +1056,9 @@ private fun DrawScope.drawScanner(ext: Float, phase: Float, t: Float, boost: Flo
             val col = colorLerp(color, color2, (i % 4) / 3f)
             // нить к куполу
             drawLine(col.copy(alpha = 0.16f * a), Offset(nx, ny), Offset(dcx, dcy + dr * 0.4f), strokeWidth = 1f * u)
-            drawCircle(
-                Brush.radialGradient(listOf(col.copy(alpha = 0.7f * a), Color.Transparent), center = Offset(nx, ny), radius = 11f * u),
-                11f * u,
-                Offset(nx, ny)
-            )
+            translate(nx, ny) {
+                drawCircle(c.nodeGlow[i % 4], 11f * u, Offset.Zero, alpha = a)
+            }
             drawCircle(colorLerp(col, Color.White, 0.5f).copy(alpha = a), 2.6f * u, Offset(nx, ny))
         }
     }
