@@ -117,6 +117,13 @@ class HGradientCache {
 
 private const val TWO_PI_F = 6.2831855f
 
+private fun quant(c: Color): Color = Color(
+    red = Math.round(c.red * 64f) / 64f,
+    green = Math.round(c.green * 64f) / 64f,
+    blue = Math.round(c.blue * 64f) / 64f,
+    alpha = 1f
+)
+
 fun DrawScope.drawSplashLoadingBar(
     cache: HGradientCache,
     t: Float,
@@ -147,7 +154,8 @@ fun DrawScope.drawSplashLoadingBar(
     )
     val fw = barW * progress
     if (fw > 1f) {
-        val brush = cache.get(core, shell, bx, bx + barW)
+        // цвета плывут каждый кадр: для кисти квантуем их (64 уровня), тогда кисть пересоздаётся редко
+        val brush = cache.get(quant(core), quant(shell), bx, bx + barW)
         val extra = barH * 4.5f
         drawRoundRect(
             brush = brush,

@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import com.invisible.app.audio.AudioEngine
 import com.invisible.app.audio.MusicPulse
+import com.invisible.app.ui.components.HGradientCache
+import com.invisible.app.ui.components.drawSplashLoadingBar
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -235,6 +237,7 @@ private fun kick(phase: Float, center: Float, width: Float): Float {
 fun PlasmaBallLayer(ball: PlasmaBallHandle, time: () -> Float, idle: Boolean, skipAfterS: Float) {
     val ctx = LocalContext.current
     val fs = remember { FlameState() }
+    val barCache = remember { HGradientCache() }
 
     // на заставке по бездействию играет музыка главного экрана: подключаем анализатор и считаем пульс
     // (если разрешения на звук нет, пульс идёт ровным «дыханием»)
@@ -284,51 +287,7 @@ fun PlasmaBallLayer(ball: PlasmaBallHandle, time: () -> Float, idle: Boolean, sk
 
         if (idle) return@Canvas
 
-        // --- полоса загрузки у низа экрана: заполняется ровно за skipAfterS секунд, затем пульсирует ---
-        val barW = size.width * 0.56f
-        val barH = 2.5.dp.toPx()
-        val bx = (size.width - barW) / 2f
-        val by = max(size.height * 0.93f, cy + radius * 1.62f)
-        val progress = (t / skipAfterS).coerceIn(0f, 1f)
-        val full = t >= skipAfterS
-        val pRaw = if (full) 0.5f - 0.5f * cos((t - skipAfterS) / 1.6f * TWO_PI) else 0f
-        val bp = pRaw * pRaw * (3f - 2f * pRaw)
-        val fillAlpha = if (full) 0.55f + 0.45f * bp else 1f
-        val glowBoost = if (full) 0.35f + 0.65f * bp else 0.55f
-        val bh = if (full) barH * (1f + 0.5f * bp) else barH
-        val bTop = by + barH / 2f - bh / 2f
-
-        drawRoundRect(
-            color = shell.copy(alpha = 0.14f),
-            topLeft = Offset(bx, by),
-            size = Size(barW, barH),
-            cornerRadius = CornerRadius(barH / 2f, barH / 2f)
-        )
-        val fw = barW * progress
-        if (fw > 1f) {
-            val brush = Brush.horizontalGradient(listOf(core, shell), startX = bx, endX = bx + barW)
-            val extra = barH * 4.5f
-            drawRoundRect(
-                brush = brush,
-                topLeft = Offset(bx, by + barH / 2f - extra / 2f),
-                size = Size(fw, extra),
-                cornerRadius = CornerRadius(extra / 2f, extra / 2f),
-                alpha = (glowBoost * fillAlpha * 0.35f).coerceIn(0f, 1f)
-            )
-            drawRoundRect(
-                brush = brush,
-                topLeft = Offset(bx, bTop),
-                size = Size(fw, bh),
-                cornerRadius = CornerRadius(bh / 2f, bh / 2f),
-                alpha = fillAlpha.coerceIn(0f, 1f)
-            )
-            if (!full) {
-                drawCircle(
-                    color = lerp(shell, Color.White, 0.5f).copy(alpha = 0.9f),
-                    radius = barH * 1.6f,
-                    center = Offset(bx + fw, by + barH / 2f)
-                )
-            }
-        }
+        // --- полоса загрузки у низа экрана (рисование и кэш кисти в GraphicsKit.kt) ---
+        drawSplashLoadingBar(barCache, t, skipAfterS, core, shell, cy, radius)
     }
 }
