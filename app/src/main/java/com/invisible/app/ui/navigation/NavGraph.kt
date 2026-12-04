@@ -1,6 +1,7 @@
 package com.invisible.app.ui.navigation
 
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -21,6 +22,17 @@ import com.invisible.app.ui.screens.WifiLanScreen
 import com.invisible.app.ui.screens.WifiRadarScreen
 import com.invisible.app.ui.screens.WifiScanScreen
 
+// Пружинные переходы вместо tween: при предиктивном «Назад» (жест свайпа от края) экран
+// следует за пальцем, а при отпускании плавно доезжает до конца или возвращается.
+private val NavFadeSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow
+)
+private val NavScaleSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioLowBouncy,
+    stiffness = Spring.StiffnessMediumLow
+)
+
 @Composable
 fun AppNavGraph() {
     val navController = rememberNavController()
@@ -28,20 +40,20 @@ fun AppNavGraph() {
     NavHost(
         navController = navController,
         startDestination = "home",
-        enterTransition = { fadeIn(tween(380)) + scaleIn(tween(380), initialScale = 0.88f) },
-        exitTransition = { fadeOut(tween(280)) + scaleOut(tween(280), targetScale = 1.10f) },
-        popEnterTransition = { fadeIn(tween(380)) + scaleIn(tween(380), initialScale = 1.10f) },
-        popExitTransition = { fadeOut(tween(280)) + scaleOut(tween(280), targetScale = 0.88f) }
+        enterTransition = { fadeIn(NavFadeSpec) + scaleIn(NavScaleSpec, initialScale = 0.88f) },
+        exitTransition = { fadeOut(NavFadeSpec) + scaleOut(NavFadeSpec, targetScale = 1.10f) },
+        popEnterTransition = { fadeIn(NavFadeSpec) + scaleIn(NavScaleSpec, initialScale = 1.10f) },
+        popExitTransition = { fadeOut(NavFadeSpec) + scaleOut(NavFadeSpec, targetScale = 0.88f) }
     ) {
         composable("home") {
-            HomeScreen(onNavigate = { route -> navController.navigate(route) })
+            HomeScreen(onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } })
         }
         composable("device") { DeviceScreen(onBack = { navController.popBackStack() }) }
         composable("wifi") {
             WifiRadarScreen(
                 onBack = { navController.popBackStack() },
-                onScan = { navController.navigate("wifi_scan") },
-                onLan = { navController.navigate("wifi_lan") }
+                onScan = { navController.navigate("wifi_scan") { launchSingleTop = true } },
+                onLan = { navController.navigate("wifi_lan") { launchSingleTop = true } }
             )
         }
         composable("wifi_scan") { WifiScanScreen(onBack = { navController.popBackStack() }) }
