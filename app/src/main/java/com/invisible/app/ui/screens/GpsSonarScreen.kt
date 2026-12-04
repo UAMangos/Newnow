@@ -547,7 +547,7 @@ private fun GpsContent() {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp + GPS_BUTTONS_LIFT)
                             .background(Color(0xE6070D1C), shape)
                             .border(1.dp, NeonGreen.copy(alpha = 0.45f), shape)
                             .padding(16.dp),
@@ -615,7 +615,7 @@ private fun GpsContent() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = 28.dp),
+                        .padding(bottom = 28.dp + GPS_BUTTONS_LIFT),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -646,6 +646,9 @@ private fun GpsContent() {
 // ============================================================================
 //  Сцена: объёмная Земля, большие спутники, живые сигналы
 // ============================================================================
+
+/** На сколько блок кнопок поднят над нижним краем (только отступы, Земля и сценарии не затронуты). */
+private val GPS_BUTTONS_LIFT = 64.dp
 
 private val GPS_CYAN = Color(0xFF5CE0E8)
 /** Кнопка «повторить сигнал на землю»: слегка оранжевая. */

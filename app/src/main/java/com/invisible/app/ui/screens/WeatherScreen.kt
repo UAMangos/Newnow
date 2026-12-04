@@ -92,6 +92,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -622,7 +624,52 @@ private fun FitText(
 }
 
 /**
- * Маленькая объёмная кнопка: приглушённый оранжевый, чёрный текст.
+ * Строка ровно в одну линию с точным автоподбором размера: текст один раз измеряется базовым шрифтом
+ * ([TextMeasurer], без рекомпозиций по шагам), и если он шире доступной ширины, шрифт уменьшается
+ * ровно во столько раз, чтобы строка поместилась. maxLines = 1, softWrap = false, без переноса.
+ */
+@Composable
+private fun AutoFitLine(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    minScale: Float = 0.35f
+) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val maxPx = constraints.maxWidth
+        val scale = remember(text, style, maxPx) {
+            if (maxPx <= 0 || maxPx == Constraints.Infinity) {
+                1f
+            } else {
+                val natural = measurer.measure(
+                    text = text,
+                    style = style,
+                    overflow = TextOverflow.Clip,
+                    softWrap = false,
+                    maxLines = 1,
+                    constraints = Constraints()
+                ).size.width
+                if (natural <= maxPx || natural <= 0) 1f
+                else (maxPx * 0.99f / natural).coerceIn(minScale, 1f)
+            }
+        }
+        Text(
+            text = text,
+            style = style.copy(
+                fontSize = style.fontSize * scale,
+                lineHeight = style.lineHeight * scale
+            ),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/**
+ * Маленькая объёмная кнопка: приглушённый оранжевый, белый текст.
  * Видна «толщина» (нижний слой и тень), сверху блик; при нажатии верх вдавливается вниз.
  */
 @Composable
@@ -696,7 +743,8 @@ private fun RoundTipButton(
                 text,
                 maxLines = 1,
                 softWrap = false,
-                style = clearStyle(10, FontWeight.SemiBold, Color.Black, LabelFont).copy(shadow = null)
+                style = clearStyle(10, FontWeight.SemiBold, Color.White, LabelFont)
+                    .copy(shadow = Shadow(Color(0xB35A2E0A), Offset(0f, 1.5f), 3f))
             )
         }
     }
@@ -951,19 +999,23 @@ private fun WeatherHero(
                     horizontalAlignment = Alignment.End,
                     modifier = Modifier.weight(1f).padding(start = 12.dp, bottom = 6.dp)
                 ) {
-                    FitText(
+                    // ровно 3 строки, у всех один базовый размер; если строка шире доступного места,
+                    // уменьшается только её шрифт (точный подбор по ширине), переноса и многоточия нет
+                    val lineStyle = shadowed(20, FontWeight.Normal, font = CondFont)
+                        .copy(textAlign = TextAlign.End)
+                    AutoFitLine(
                         WeatherTools.describe(w.code).lowercase(RU),
-                        shadowed(24, FontWeight.Medium).copy(textAlign = TextAlign.End),
+                        lineStyle,
                         Modifier.fillMaxWidth()
                     )
-                    FitText(
+                    AutoFitLine(
                         "ощущается как ${tempText(w.feelsC)}",
-                        shadowed(18, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End),
+                        lineStyle,
                         Modifier.fillMaxWidth()
                     )
-                    FitText(
+                    AutoFitLine(
                         "ветер ${Math.round(w.windKmh)} км/ч",
-                        shadowed(18, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End),
+                        lineStyle,
                         Modifier.fillMaxWidth()
                     )
                 }
