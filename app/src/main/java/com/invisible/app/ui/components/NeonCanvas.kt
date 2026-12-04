@@ -3,11 +3,6 @@ package com.invisible.app.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -16,12 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -34,6 +26,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.invisible.app.ui.theme.NeonGreen
@@ -44,8 +42,10 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Холст с настоящим неоновым свечением: рисунок рисуется дважды —
- * размытым слоем (glow = true) и чётким поверх него (glow = false).
+ * Холст с неоновым свечением. Рисунок рисуется дважды: мягким слоем (glow = true) и чётким поверх (glow = false).
+ * Мягкий слой записывается в Offscreen-слой уменьшенного размера и растягивается обратно с билинейной
+ * фильтрацией. Это даёт размытие без RenderEffect: GPU заливает в 9-25 раз меньше пикселей.
+ * Свечение, как и раньше, может выходить за границы холста (запас pad = blur).
  */
 @Composable
 fun NeonCanvas(
@@ -54,10 +54,34 @@ fun NeonCanvas(
     withGlow: Boolean = true,
     draw: DrawScope.(Boolean) -> Unit
 ) {
+    val k = when {
+        blur >= 13.dp -> 5f
+        blur >= 10.dp -> 4f
+        else -> 3f
+    }
     Box(modifier) {
         if (withGlow) {
-            Canvas(Modifier.matchParentSize().blur(blur, BlurredEdgeTreatment.Unbounded)) {
-                draw(this, true)
+            val layer = rememberGraphicsLayer().also { it.compositingStrategy = CompositingStrategy.Offscreen }
+            Canvas(Modifier.matchParentSize()) {
+                val full = size
+                if (full.width < 1f || full.height < 1f) return@Canvas
+                val pad = blur.toPx()
+                val lw = ((full.width + 2f * pad) / k).toInt().coerceAtLeast(1)
+                val lh = ((full.height + 2f * pad) / k).toInt().coerceAtLeast(1)
+                layer.record(density = this, layoutDirection = layoutDirection, size = IntSize(lw, lh)) {
+                    val saved = drawContext.size
+                    // пользовательский код видит полный размер холста, а рисуется в уменьшенный слой
+                    drawContext.size = full
+                    withTransform({
+                        scale(1f / k, 1f / k, Offset.Zero)
+                        translate(pad, pad)
+                    }) { draw(this, true) }
+                    drawContext.size = saved
+                }
+                withTransform({
+                    translate(-pad, -pad)
+                    scale(k, k, Offset.Zero)
+                }) { drawLayer(layer) }
             }
         }
         Canvas(Modifier.matchParentSize()) {
@@ -82,29 +106,24 @@ fun RadarView(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    val t = rememberInfiniteTransition(label = "radar")
-    val angle by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
-        label = "radarAngle"
-    )
-    val pulse by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "radarPulse"
-    )
+    val clock = frameSeconds()
+    val bgBrush = remember { CachedBrush() }
+    val sweepBrush = remember { CachedBrush() }
     NeonCanvas(modifier.aspectRatio(1f), 12.dp) { glow ->
+        val time = clock.value
+        val angle = loopPhase(time, 2.8f) * 360f
+        val pulse = loopPhase(time, 1.4f)
         val c = center
         val r = size.minDimension / 2f * 0.95f
         if (!glow) {
             drawCircle(
-                Brush.radialGradient(
-                    listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.03f)),
-                    center = c,
-                    radius = r
-                ),
+                bgBrush.get(c.x, c.y, r, color) {
+                    Brush.radialGradient(
+                        listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.03f)),
+                        center = c,
+                        radius = r
+                    )
+                },
                 r,
                 c
             )
@@ -120,12 +139,14 @@ fun RadarView(
         if (active) {
             rotate(degrees = angle, pivot = c) {
                 drawCircle(
-                    brush = Brush.sweepGradient(
-                        0f to Color.Transparent,
-                        0.65f to Color.Transparent,
-                        1f to color.copy(alpha = if (glow) 0.9f else 0.65f),
-                        center = c
-                    ),
+                    brush = sweepBrush.get(c.x, c.y, if (glow) 1f else 0f, color) {
+                        Brush.sweepGradient(
+                            0f to Color.Transparent,
+                            0.65f to Color.Transparent,
+                            1f to color.copy(alpha = if (glow) 0.9f else 0.65f),
+                            center = c
+                        )
+                    },
                     radius = r,
                     center = c
                 )
@@ -156,14 +177,10 @@ fun RadarView(
 /** Неоновая Bluetooth-волна: расходящиеся круги и значок в центре. */
 @Composable
 fun WavesView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "waves")
-    val p by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "wavesPhase"
-    )
+    val clock = frameSeconds()
+    val path = remember { Path() }
     NeonCanvas(modifier.aspectRatio(1f), 14.dp) { glow ->
+        val p = loopPhase(clock.value, 2.6f)
         val c = center
         val maxR = size.minDimension / 2f
         if (active) {
@@ -187,14 +204,13 @@ fun WavesView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
             )
         }
         val s = maxR * 0.17f
-        val path = Path().apply {
-            moveTo(c.x - s, c.y - s * 0.6f)
-            lineTo(c.x + s, c.y + s * 0.6f)
-            lineTo(c.x, c.y + s * 1.4f)
-            lineTo(c.x, c.y - s * 1.4f)
-            lineTo(c.x + s, c.y - s * 0.6f)
-            lineTo(c.x - s, c.y + s * 0.6f)
-        }
+        path.rewind()
+        path.moveTo(c.x - s, c.y - s * 0.6f)
+        path.lineTo(c.x + s, c.y + s * 0.6f)
+        path.lineTo(c.x, c.y + s * 1.4f)
+        path.lineTo(c.x, c.y - s * 1.4f)
+        path.lineTo(c.x + s, c.y - s * 0.6f)
+        path.lineTo(c.x - s, c.y + s * 0.6f)
         drawCircle(color.copy(alpha = if (glow) 0.6f else 0.2f), s * 1.9f, c)
         drawPath(
             path,
@@ -214,29 +230,24 @@ fun WavesView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
  */
 @Composable
 fun SonarView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "sonar")
-    val p by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart),
-        label = "sonarPhase"
-    )
-    val sweep by t.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Restart),
-        label = "sonarSweep"
-    )
+    val clock = frameSeconds()
+    val bgBrush = remember { CachedBrush() }
+    val sweepBrush = remember { CachedBrush() }
     NeonCanvas(modifier.aspectRatio(1f), 12.dp) { glow ->
+        val time = clock.value
+        val p = loopPhase(time, 3.6f)
+        val sweep = loopPhase(time, 5.2f) * 360f
         val c = center
         val r = size.minDimension / 2f * 0.95f
         if (!glow) {
             drawCircle(
-                Brush.radialGradient(
-                    listOf(color.copy(alpha = 0.20f), Color(0x00000000)),
-                    center = c,
-                    radius = r
-                ),
+                bgBrush.get(c.x, c.y, r, color) {
+                    Brush.radialGradient(
+                        listOf(color.copy(alpha = 0.20f), Color(0x00000000)),
+                        center = c,
+                        radius = r
+                    )
+                },
                 r,
                 c
             )
@@ -257,14 +268,16 @@ fun SonarView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
             rotate(degrees = sweep, pivot = c) {
                 // длинный мягкий шлейф луча: много ступеней градиента
                 drawCircle(
-                    brush = Brush.sweepGradient(
-                        0f to Color.Transparent,
-                        0.55f to Color.Transparent,
-                        0.78f to color.copy(alpha = if (glow) 0.18f else 0.08f),
-                        0.93f to color.copy(alpha = if (glow) 0.45f else 0.22f),
-                        1f to color.copy(alpha = if (glow) 0.85f else 0.50f),
-                        center = c
-                    ),
+                    brush = sweepBrush.get(c.x, c.y, if (glow) 1f else 0f, color) {
+                        Brush.sweepGradient(
+                            0f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            0.78f to color.copy(alpha = if (glow) 0.18f else 0.08f),
+                            0.93f to color.copy(alpha = if (glow) 0.45f else 0.22f),
+                            1f to color.copy(alpha = if (glow) 0.85f else 0.50f),
+                            center = c
+                        )
+                    },
                     radius = r,
                     center = c
                 )
