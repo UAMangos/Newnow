@@ -19,15 +19,16 @@ import kotlin.math.sin
 
 private val BubblesBackground = Color(0xFF070A12)
 
-/** Радужная плёнка мыльного пузыря: нежные пастельные оттенки (циан, розовый, лайм, фиолетовый). */
+/** Неоновая плёнка пузырей: циан, розовый, фиолетовый, мята, синий. Насыщенные цвета, без белого. */
 private val FilmColors = arrayOf(
-    Color(0xFF6FE3FF),
-    Color(0xFFFF9BE8),
-    Color(0xFFC9FF8F),
-    Color(0xFFA99BFF)
+    Color(0xFF22D3EE),
+    Color(0xFFFF4FD8),
+    Color(0xFFA070FF),
+    Color(0xFF3DFFB0),
+    Color(0xFF5B8CFF)
 )
 
-private const val BUBBLE_COUNT = 64
+private const val BUBBLE_COUNT = 150
 private const val BUBBLE_TAU = 6.2831855f
 
 private fun filmColor(x: Float): Color {
@@ -38,7 +39,7 @@ private fun filmColor(x: Float): Color {
 }
 
 /**
- * Эффект «Мыльные пузыри»: от кнопки «ВЫХОД» вылетает стая переливающихся мыльных пузырей разного размера.
+ * Эффект «Мыльные пузыри»: от кнопки «ВЫХОД» вылетает большая стая объёмных неоновых пузырей разного размера.
  * Они растут, покачиваются, плывут вверх и в стороны, радужная плёнка переливается, на каждом блик окна.
  * Один за другим пузыри лопаются: тонкое кольцо и россыпь капелек. К концу все лопнули, экран гаснет в чёрный.
  */
@@ -47,63 +48,110 @@ fun ExitOverlayBubbles(onDone: () -> Unit) {
     ExitCanvas(onDone = onDone) { p -> drawBubblesExit(p) }
 }
 
-/** Один пузырь с центром [c] и радиусом [r]. [a] — общая прозрачность, [ph] — фаза переливов. */
+/**
+ * Один объёмный неоновый пузырь с центром [c] и радиусом [r]. [a] — общая прозрачность, [ph] — фаза переливов.
+ * Объём: свет падает сверху-слева — там тонкий цветной блик, снизу-справа плотная «каустика» (свет,
+ * прошедший сквозь плёнку); край плотнее центра (эффект Френеля); вокруг мягкое неоновое свечение.
+ */
 private fun DrawScope.drawSoapBubble(c: Offset, r: Float, a: Float, ph: Float, wob: Float) {
     val u = 1.dp.toPx()
     val tint = filmColor(ph)
     val tint2 = filmColor(ph + 0.5f)
     // лёгкое покачивание формы: пузырь чуть сплющивается то по вертикали, то по горизонтали
     scale(1f + wob, 1f - wob, c) {
-        // мягкое цветное свечение вокруг
-        drawCircle(tint.withA(0.05f * a), r * 1.28f, c)
-        // тело: почти прозрачное, плёнка плотнее к краю
+        // неоновое свечение вокруг (мягкий ореол)
         drawCircle(
             Brush.radialGradient(
-                0.0f to Color.Transparent,
-                0.70f to tint.withA(0.04f * a),
-                0.93f to tint2.withA(0.16f * a),
-                1.0f to tint.withA(0.26f * a),
+                0.55f to tint.withA(0.0f),
+                0.74f to tint.withA(0.22f * a),
+                1.0f to Color.Transparent,
+                center = c,
+                radius = r * 1.55f
+            ),
+            r * 1.55f,
+            c
+        )
+        // тело: прозрачный центр, плёнка густеет к краю
+        drawCircle(
+            Brush.radialGradient(
+                0.0f to tint2.withA(0.04f * a),
+                0.62f to tint.withA(0.06f * a),
+                0.88f to tint2.withA(0.26f * a),
+                1.0f to tint.withA(0.46f * a),
                 center = c,
                 radius = r
             ),
             r,
             c
         )
-        // радужный обод: разноцветная дуга медленно вращается
+        // внутренний объём: цветной свет, собравшийся в нижней-правой части шара
+        val cc = Offset(c.x + r * 0.34f, c.y + r * 0.38f)
+        drawCircle(
+            Brush.radialGradient(
+                0.0f to tint2.withA(0.30f * a),
+                0.6f to tint2.withA(0.08f * a),
+                1.0f to Color.Transparent,
+                center = cc,
+                radius = r * 0.78f
+            ),
+            r * 0.78f,
+            cc
+        )
+        // радужный неоновый обод: разноцветная дуга медленно вращается
         rotate(ph * 360f, c) {
             drawCircle(
                 Brush.sweepGradient(
                     listOf(
-                        FilmColors[0].withA(0.80f * a),
-                        FilmColors[1].withA(0.80f * a),
-                        FilmColors[2].withA(0.55f * a),
-                        FilmColors[3].withA(0.80f * a),
-                        FilmColors[0].withA(0.80f * a)
+                        FilmColors[0].withA(0.95f * a),
+                        FilmColors[1].withA(0.95f * a),
+                        FilmColors[2].withA(0.70f * a),
+                        FilmColors[3].withA(0.95f * a),
+                        FilmColors[4].withA(0.80f * a),
+                        FilmColors[0].withA(0.95f * a)
                     ),
                     c
                 ),
                 r,
                 c,
-                style = Stroke(max(1.2f * u, r * 0.055f))
+                style = Stroke(max(1.4f * u, r * 0.06f))
+            )
+            // широкий мягкий слой под ободом: неоновый «тубус» света
+            drawCircle(
+                Brush.sweepGradient(
+                    listOf(
+                        FilmColors[0].withA(0.20f * a),
+                        FilmColors[1].withA(0.20f * a),
+                        FilmColors[2].withA(0.20f * a),
+                        FilmColors[3].withA(0.20f * a),
+                        FilmColors[4].withA(0.20f * a),
+                        FilmColors[0].withA(0.20f * a)
+                    ),
+                    c
+                ),
+                r,
+                c,
+                style = Stroke(max(4f * u, r * 0.20f))
             )
         }
         // тонкий внутренний контур — вторая поверхность плёнки
-        drawCircle(tint2.withA(0.18f * a), r * 0.90f, c, style = Stroke(1f * u))
+        drawCircle(tint2.withA(0.30f * a), r * 0.88f, c, style = Stroke(1f * u))
 
-        // блик окна: дуга сверху-слева и маленькая точка напротив
-        val hl = lerp(tint, Color.White, 0.65f)
-        val hr = r * 0.72f
+        // каустика: яркий серп в нижней-правой части
+        val hr = r * 0.80f
         drawArc(
-            hl.withA(0.60f * a), 198f, 58f, false,
+            tint2.withA(0.80f * a), 20f, 52f, false,
             Offset(c.x - hr, c.y - hr), Size(hr * 2f, hr * 2f),
-            style = Stroke(max(1.5f * u, r * 0.075f), cap = StrokeCap.Round)
+            style = Stroke(max(1.6f * u, r * 0.09f), cap = StrokeCap.Round)
         )
+        // блик окна: светлая (но цветная) дуга сверху-слева и точка
+        val hl = lerp(tint, Color.White, 0.50f)
+        val hr2 = r * 0.72f
         drawArc(
-            hl.withA(0.28f * a), 18f, 30f, false,
-            Offset(c.x - hr, c.y - hr), Size(hr * 2f, hr * 2f),
-            style = Stroke(max(1.2f * u, r * 0.05f), cap = StrokeCap.Round)
+            hl.withA(0.85f * a), 200f, 56f, false,
+            Offset(c.x - hr2, c.y - hr2), Size(hr2 * 2f, hr2 * 2f),
+            style = Stroke(max(1.6f * u, r * 0.085f), cap = StrokeCap.Round)
         )
-        drawCircle(hl.withA(0.55f * a), max(1.6f * u, r * 0.045f), Offset(c.x - r * 0.42f, c.y - r * 0.50f))
+        drawCircle(hl.withA(0.80f * a), max(1.6f * u, r * 0.06f), Offset(c.x - r * 0.42f, c.y - r * 0.50f))
     }
 }
 
@@ -135,7 +183,7 @@ private fun DrawScope.drawBubblesExit(p: Float) {
     // 2. мелкая «пена»: крошечные пузырьки лениво плывут вверх
     val foamA = exitSmooth((p - 0.04f) / 0.08f) * (1f - exitSmooth((p - 0.82f) / 0.08f))
     if (foamA > 0f) {
-        for (n in 0 until 36) {
+        for (n in 0 until 70) {
             val fx = w * exitHash01(n, 201) + sin(BUBBLE_TAU * (p * 1.3f + exitHash01(n, 202))) * 10f * u
             val sp = 0.35f + 0.9f * exitHash01(n, 203)
             val fy = h * (1.05f - exitFract(p * sp + exitHash01(n, 204)) * 1.1f)
@@ -148,12 +196,12 @@ private fun DrawScope.drawBubblesExit(p: Float) {
 
     // 3. большие пузыри: вылетают от кнопки, плывут, лопаются
     for (n in 0 until BUBBLE_COUNT) {
-        val tb = 0.02f + 0.50f * exitHash01(n, 101)
+        val tb = 0.02f + 0.52f * exitHash01(n, 101)
         val tEnd = min(tb + 0.24f + 0.30f * exitHash01(n, 102), 0.90f)
         if (p < tb || p > tEnd + 0.07f) continue
         val q = ((p - tb) / (tEnd - tb)).coerceIn(0f, 1f)
 
-        val rBase = (9f + 40f * exitHash01(n, 105) * exitHash01(n, 105) + 6f * exitHash01(n, 106)) * u
+        val rBase = (8f + 46f * exitHash01(n, 105) * exitHash01(n, 105) + 8f * exitHash01(n, 106)) * u
         val grow = exitSmooth(q / 0.22f)
         val r = rBase * (0.25f + 0.75f * grow)
 

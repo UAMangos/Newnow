@@ -126,13 +126,15 @@ private const val REFRESH_MS = 10 * 60 * 1000L
 private const val RETRY_MS = 20 * 1000L
 
 /** Общий множитель всех шрифтов экрана погоды (рукописный шрифт плохо читался мелким). */
-private const val WX_FONT_SCALE = 1.32f
+private const val WX_FONT_SCALE = 1.36f
 
 /**
- * Каллиграфический рукописный шрифт для всего экрана погоды: файл res/font/script_font.ttf
- * (имя строчными буквами, без пробелов). Пока файла нет, берётся системный рукописный шрифт.
+ * Шрифт всего экрана погоды: Cormorant Garamond, файл res/font/weather_font.ttf
+ * (имя строчными буквами, без пробелов). Пока файла нет, берётся системный шрифт с засечками.
+ * У Cormorant цифры по умолчанию «старого стиля» (прыгают вверх-вниз), поэтому везде включены
+ * ровные цифры (lnum).
  */
-private var ScriptFont: FontFamily = FontFamily.Cursive
+private var ScriptFont: FontFamily = FontFamily.Serif
 private val DisplayFont: FontFamily get() = ScriptFont
 private val LabelFont: FontFamily get() = ScriptFont
 private val CondFont: FontFamily get() = ScriptFont
@@ -143,8 +145,8 @@ private val ClearFont: FontFamily get() = ScriptFont
 private fun rememberScriptFont(): FontFamily {
     val ctx = LocalContext.current
     return remember {
-        val id = ctx.resources.getIdentifier("script_font", "font", ctx.packageName)
-        if (id != 0) FontFamily(Font(id)) else FontFamily.Cursive
+        val id = ctx.resources.getIdentifier("weather_font", "font", ctx.packageName)
+        if (id != 0) FontFamily(Font(id)) else FontFamily.Serif
     }
 }
 
@@ -579,8 +581,9 @@ private fun clearStyle(
     color = color,
     fontSize = (size * WX_FONT_SCALE).sp,
     fontWeight = FontWeight.Normal,
-    letterSpacing = 0.6.sp,
-    lineHeight = (size * WX_FONT_SCALE * 1.30f).sp,
+    letterSpacing = 0.3.sp,
+    lineHeight = (size * WX_FONT_SCALE * 1.22f).sp,
+    fontFeatureSettings = "lnum",
     shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 8f)
 )
 
@@ -709,14 +712,14 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "СОВЕТ СИНОПТИКА",
-                    style = clearStyle(15, FontWeight.Bold, c1, LabelFont)
+                    style = clearStyle(12, FontWeight.Bold, c1, LabelFont)
                 )
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = text,
-                style = clearStyle(19, FontWeight.Normal, Color.White, SerifFont)
-                    .copy(lineHeight = 36.sp, letterSpacing = 0.5.sp)
+                style = clearStyle(15, FontWeight.Normal, Color.White, SerifFont)
+                    .copy(lineHeight = 26.sp, letterSpacing = 0.3.sp)
             )
             Spacer(Modifier.height(12.dp))
             Box(
@@ -761,7 +764,7 @@ private fun DateTimeWidget() {
             maxLines = 1,
             softWrap = false,
             style = clearStyle(26, FontWeight.Light, Color.White, CondFont)
-                .copy(fontFeatureSettings = "tnum")
+                .copy(fontFeatureSettings = "lnum, tnum")
         )
         FitText(
             text = dateFmt.format(date),
@@ -807,9 +810,9 @@ private fun WeatherHero(
         color = Color.White,
         fontSize = (size * WX_FONT_SCALE).sp,
         fontWeight = FontWeight.Normal,
-        letterSpacing = 0.6.sp,
-        lineHeight = (size * WX_FONT_SCALE * 1.30f).sp,
-        fontFeatureSettings = if (tabular) "tnum" else null,
+        letterSpacing = 0.3.sp,
+        lineHeight = (size * WX_FONT_SCALE * 1.22f).sp,
+        fontFeatureSettings = if (tabular) "lnum, tnum" else "lnum",
         shadow = Shadow(Color.Black.copy(alpha = 0.90f), Offset(0f, 2f), 9f)
     )
 
