@@ -2241,6 +2241,84 @@ private fun DrawScope.drawGpsStationGlow(w: Float, h: Float, clock: Float, alpha
     val bp = greenP * (1f - beacon) + redP * beacon
     drawCircle(bc.ga(0.40f * bp * alpha), 0.040f * w, tip)
     drawCircle(bc.ga(0.90f * bp * alpha), 0.012f * w, tip)
+    drawGpsStationNeon(w, h, clock, alpha, beacon, bc, bp)
+}
+
+// ---------------------------------------------------------------- неоновые кольца и огни станции
+
+/** Радиусы колец станции (единицы модели). Если неон не совпадает с кольцами 3D-модели, меняются только эти числа. */
+private val GPS_NEON_RING_R = floatArrayOf(1.35f, 1.10f, 0.85f)
+
+/** Высоты колец на оси станции (единицы модели): верхнее, среднее, нижнее. */
+private val GPS_NEON_RING_Y = floatArrayOf(0.55f, 0.15f, -0.25f)
+
+/** Скорость бега неонового блика по кольцам, градусов в секунду (как вращаются кольца модели; минус — в другую сторону). */
+private val GPS_NEON_RING_SPEED = floatArrayOf(24f, -16f, 32f)
+
+/** Толщина неоновой полосы кольца в долях ширины экрана (чем больше, тем шире круг). */
+private const val GPS_NEON_RING_WIDTH = 0.012f
+
+/** Расстояние камеры до станции в единицах модели (то же число, что в StationLayout). */
+private const val GPS_STATION_CAM_DIST = 3.8f
+
+private val GPS_ORANGE = Color(0xFFFF8A1F)
+
+/** Одно неоновое кольцо: широкая светящаяся полоса, по которой бежит яркий блик с шлейфом; ближняя дуга ярче дальней. */
+private fun DrawScope.drawNeonRing(c: Offset, rx: Float, ry: Float, headDeg: Float, c1: Color, c2: Color, wd: Float, alpha: Float) {
+    val n = 56
+    val twoPi = 2f * PI.toFloat()
+    val head = fm360(headDeg) * GPS_DEG
+    for (k in 0 until n) {
+        val a0 = twoPi * k / n
+        val a1 = twoPi * (k + 1) / n
+        val p0 = Offset(c.x + rx * cos(a0), c.y + ry * sin(a0))
+        val p1 = Offset(c.x + rx * cos(a1), c.y + ry * sin(a1))
+        val d = (((head - a0) % twoPi) + twoPi) % twoPi / twoPi
+        val br = 1f - d
+        val br3 = br * br * br
+        val depth = 0.55f + 0.45f * (0.5f + 0.5f * sin(a0))
+        val col = colorLerp(c1, c2, d)
+        drawLine(col.ga(0.14f * depth * alpha), p0, p1, wd * 3.2f, cap = StrokeCap.Round)
+        drawLine(col.ga(0.30f * depth * alpha), p0, p1, wd * 1.4f, cap = StrokeCap.Round)
+        drawLine(col.ga((0.45f + 0.50f * br3) * depth * alpha), p0, p1, wd * 0.6f * (1f + 0.8f * br3), cap = StrokeCap.Round)
+        drawLine(Color.White.ga(0.85f * br3 * depth * alpha), p0, p1, wd * 0.22f, cap = StrokeCap.Round)
+    }
+}
+
+/** Огонёк: мягкий ореол и яркое ядро. */
+private fun DrawScope.drawStationLamp(p: Offset, col: Color, power: Float, w: Float, alpha: Float) {
+    drawCircle(col.ga(0.40f * power * alpha), 0.030f * w, p)
+    drawCircle(col.ga(0.95f * power * alpha), 0.009f * w, p)
+    drawCircle(Color.White.ga(0.70f * power * alpha), 0.004f * w, p)
+}
+
+/**
+ * Неон станции поверх 3D-модели: три широких светящихся кольца, бегущий блик (в ту же сторону, что вращаются кольца),
+ * огни: верхний (маячок) и нижний мигают одинаково и одним цветом (зелёный дышит, красный мигает), боковые
+ * (по краям колец) оранжевые: пока спутники вылетели, мигают в противофазе с красными.
+ */
+private fun DrawScope.drawGpsStationNeon(w: Float, h: Float, clock: Float, alpha: Float, beacon: Float, bc: Color, bp: Float) {
+    val axisX = w * StationLayout.AXIS_X_FRAC
+    val ppu = h * StationLayout.VIEW_H_FRAC * 0.5f /
+        (GPS_STATION_CAM_DIST * kotlin.math.tan(StationLayout.FOV_DEG * 0.5 * PI / 180.0).toFloat())
+    val ryK = sin(StationLayout.PITCH_DEG * GPS_DEG)
+    val wd = GPS_NEON_RING_WIDTH * w
+    val pulse = 0.85f + 0.15f * sin(clock * 2.0f)
+    val ringC1 = arrayOf(GPS_CYAN, GPS_PINK, GPS_VIOLET)
+    val ringC2 = arrayOf(GPS_VIOLET, GPS_CYAN, GPS_PINK)
+    // боковые огни: на базе мягко и ровно дышат, при вылете мигают, когда красные погашены
+    val orangeP = if (beacon > 0.5f) (if (sin(clock * 7f) < 0f) 1f else 0.12f) else 0.35f + 0.25f * sin(clock * 1.6f + 1.2f)
+    for (i in 0..2) {
+        val c = Offset(axisX, StationLayout.screenY(GPS_NEON_RING_Y[i], h))
+        val rx = GPS_NEON_RING_R[i] * ppu
+        val ry = rx * ryK
+        drawNeonRing(c, rx, ry, clock * GPS_NEON_RING_SPEED[i], ringC1[i], ringC2[i], wd, alpha * pulse)
+        drawStationLamp(Offset(c.x - rx, c.y), GPS_ORANGE, orangeP, w, alpha)
+        drawStationLamp(Offset(c.x + rx, c.y), GPS_ORANGE, orangeP, w, alpha)
+    }
+    // нижний огонь у причала: тот же цвет и тот же ритм, что у маячка наверху
+    val bottom = Offset(axisX, StationLayout.screenY(StationLayout.DOCK_MODEL_Y + 0.15f, h))
+    drawStationLamp(bottom, bc, bp, w, alpha)
 }
 
 /**
