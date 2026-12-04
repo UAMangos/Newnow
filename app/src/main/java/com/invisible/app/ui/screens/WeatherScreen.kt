@@ -168,7 +168,7 @@ fun WeatherScreen(onBack: () -> Unit) {
         onDispose { AudioEngine.leaveWeatherMode() }
     }
     // заголовок внутри экрана убран: название «Погода» остаётся только на плитке главного экрана
-    ScreenScaffold(title = "", onBack = onBack, accent = NeonAmber) {
+    ScreenScaffold(title = "", onBack = onBack, accent = NeonAmber, sidePadding = 8.dp) {
         PermissionGate(
             permissions = listOf(Manifest.permission.ACCESS_COARSE_LOCATION),
             rationale = "Чтобы показать погоду там, где вы находитесь, нужен доступ к геолокации. " +
@@ -514,7 +514,7 @@ private fun WeatherContent() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp),
+                                .padding(horizontal = 32.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -804,7 +804,7 @@ private fun DateTimeWidget() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 24.dp)
             .clip(shape)
             .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
             .padding(horizontal = 20.dp, vertical = 10.dp),
@@ -923,7 +923,7 @@ private fun WeatherHero(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 14.dp)
+                .padding(horizontal = 32.dp, vertical = 14.dp)
         ) {
             Spacer(Modifier.weight(0.7f))   // данные выше середины блока
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {

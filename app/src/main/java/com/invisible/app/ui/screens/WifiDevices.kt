@@ -43,7 +43,7 @@ import kotlin.math.sqrt
  *                                       оживает: вращающиеся антенны, луч, волны, столбики сигнала.
  *  Wi-Fi, «сканировать ещё раз» ....... «Боевая радар-станция»: броня, быстрая тарелка, шестиугольные волны, захват цели.
  *  Кто в сети, первый поиск .......... «Дрон-сфера»: парящая сфера с глазом, кольца, лучи к найденным устройствам.
- *  Кто в сети, «дополнительный поиск» . «Сканер-паук»: восемь лап «ощупывают» сеть, лучи и сканирующий конус.
+ *  Кто в сети, «дополнительный поиск» . «Неоновая медуза»: купол мягко пульсирует, щупальца тянутся к узлам сети и ощупывают их.
  *
  * Все устройства рисуются на Canvas. [scanning] = false: спокойный сон; true: пробуждение и анимация (5 секунд).
  */
@@ -148,13 +148,13 @@ internal fun LanOrbDevice(
 ) = DeviceCanvas(scanning, baseHeight, modifier) { e, t, s -> drawOrb(e, t, s, color, color2) }
 
 @Composable
-internal fun LanSpiderDevice(
+internal fun LanJellyfishDevice(
     scanning: Boolean,
     color: Color,
     color2: Color,
     modifier: Modifier = Modifier,
     baseHeight: Dp = 290.dp
-) = DeviceCanvas(scanning, baseHeight, modifier) { e, t, s -> drawSpider(e, t, s, color, color2) }
+) = DeviceCanvas(scanning, baseHeight, modifier) { e, t, s -> drawJellyfish(e, t, s, color, color2) }
 
 // ============================================================================
 //  1. Радар-маяк
@@ -712,307 +712,241 @@ private fun DrawScope.drawOrb(ext: Float, t: Float, st: Float, color: Color, col
 }
 
 // ============================================================================
-//  4. Сканер-паук
+//  4. Неоновая медуза
 // ============================================================================
 
-private fun DrawScope.drawSpider(ext: Float, t: Float, st: Float, color: Color, color2: Color) {
+private fun DrawScope.drawJellyfish(ext: Float, t: Float, st: Float, color: Color, color2: Color) {
     val u = 1.dp.toPx()
     val w = size.width
     val h = size.height
     val cx = w / 2f
-    val sq = 0.34f
-    val gy = h * 0.80f
+    val gy = h * 0.88f
     val gc = Offset(cx, gy)
-    val lift = h * 0.10f * ext
-    val b = w * 0.095f
-    val bob = sin(t * 4.2f) * 1.6f * u * ext
-    val bodyY = gy - h * 0.15f - lift + bob
-    val reachMax = w * 0.40f * (0.30f + 0.70f * ext)
-    val steel = Color(0xFF55677C)
+    val sq = 0.26f
+    val reachMax = w * 0.42f
 
-    // --- пол: свечение, сетка-«паутина», бегущие круги, радарная развёртка ---
-    drawOval(
-        Brush.radialGradient(listOf(color.copy(alpha = 0.12f + 0.24f * ext), Color.Transparent), center = gc, radius = reachMax * 1.35f),
-        Offset(cx - reachMax * 1.35f, gy - reachMax * 0.55f),
-        Size(reachMax * 2.7f, reachMax * 1.1f)
+    // мягкая пульсация купола: во сне медленная (3,6 с), при поиске быстрее (2,2 с)
+    val period = 3.6f - 1.4f * ext
+    val s = sin(t / period * DEV_TAU)
+    val bw = w * 0.17f
+    val bh = bw * 0.86f
+    val bwW = bw * (1f + 0.06f * s)
+    val bhH = bh * (1f - 0.10f * s)
+    val bob = sin(t / 5.2f * DEV_TAU) * h * 0.012f - s * h * 0.008f
+    val rimY = h * 0.40f + bob - h * 0.035f * ext
+    val lobeD = bh * 0.20f
+    val domeC = Offset(cx, rimY - bhH * 0.5f)
+    val dim = 0.45f + 0.55f * ext
+
+    // --- фон: свечение вокруг медузы и пол ---
+    drawCircle(
+        Brush.radialGradient(
+            listOf(color.copy(alpha = 0.10f + 0.24f * ext), Color.Transparent),
+            center = domeC,
+            radius = bw * 3.0f
+        ),
+        bw * 3.0f,
+        domeC
     )
-    for (kk in 1..4) {
-        val r = reachMax * kk / 4f
-        drawOval(color.copy(alpha = 0.05f + 0.12f * ext), Offset(cx - r, gy - r * sq), Size(2f * r, 2f * r * sq), style = Stroke(1.1f * u))
-    }
-    for (k in 0 until 12) {
-        val a = k * DEV_TAU / 12f
-        drawLine(
-            color.copy(alpha = 0.04f + 0.08f * ext),
-            gc,
-            Offset(cx + cos(a) * reachMax, gy + sin(a) * reachMax * sq),
-            0.9f * u
-        )
+    drawOval(
+        Brush.radialGradient(listOf(color.copy(alpha = 0.10f + 0.20f * ext), Color.Transparent), center = gc, radius = reachMax * 1.3f),
+        Offset(cx - reachMax * 1.3f, gy - reachMax * 0.5f),
+        Size(reachMax * 2.6f, reachMax * 1.0f)
+    )
+    for (kk in 1..3) {
+        val r = reachMax * kk / 3f
+        drawOval(color.copy(alpha = 0.05f + 0.10f * ext), Offset(cx - r, gy - r * sq), Size(2f * r, 2f * r * sq), style = Stroke(1.1f * u))
     }
     if (ext > 0.01f) {
         for (kk in 0..2) {
-            val tt = frac(t / 1.3f + kk / 3f)
+            val tt = frac(t / 1.6f + kk / 3f)
             val r = reachMax * 1.05f * tt
             val a = ext * (1f - tt)
-            drawOval(color2.copy(alpha = 0.55f * a), Offset(cx - r, gy - r * sq), Size(2f * r, 2f * r * sq), style = Stroke(2f * u))
-        }
-        scale(1f, sq, gc) {
-            rotate((t * 240f) % 360f, gc) {
-                drawCircle(
-                    Brush.sweepGradient(0f to Color.Transparent, 0.72f to Color.Transparent, 1f to color2.copy(alpha = 0.55f * ext), center = gc),
-                    reachMax * 1.05f,
-                    gc
-                )
-            }
+            drawOval(color2.copy(alpha = 0.50f * a), Offset(cx - r, gy - r * sq), Size(2f * r, 2f * r * sq), style = Stroke(1.8f * u))
         }
     }
 
-    // --- мягкая тень под корпусом ---
-    drawOval(
-        Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.60f - 0.25f * ext), Color.Transparent), center = Offset(cx, gy), radius = b * 2.3f),
-        Offset(cx - b * 2.3f, gy - b * 0.55f),
-        Size(b * 4.6f, b * 1.1f)
-    )
-
-    // --- сегментированная лапа: бедро, голень, стопа; три сустава-шара ---
-    fun seg(a: Offset, c: Offset, w0: Float, w1: Float, al: Float) {
-        val dx = c.x - a.x
-        val dy = c.y - a.y
-        val len = sqrt(dx * dx + dy * dy).coerceAtLeast(0.001f)
-        val nx = -dy / len
-        val ny = dx / len
-        val p = devPath2
-        p.reset()
-        p.moveTo(a.x + nx * w0, a.y + ny * w0)
-        p.lineTo(c.x + nx * w1, c.y + ny * w1)
-        p.lineTo(c.x - nx * w1, c.y - ny * w1)
-        p.lineTo(a.x - nx * w0, a.y - ny * w0)
-        p.close()
-        drawPath(
-            p,
-            Brush.linearGradient(
-                0f to darkenColor(steel, 0.65f).copy(alpha = al),
-                0.35f to lightenColor(steel, 0.35f).copy(alpha = al),
-                1f to darkenColor(steel, 0.75f).copy(alpha = al),
-                start = Offset(a.x - nx * w0, a.y - ny * w0),
-                end = Offset(a.x + nx * w0, a.y + ny * w0)
-            )
-        )
-        drawLine(
-            Color.White.copy(alpha = 0.28f * al),
-            Offset(a.x - nx * w0 * 0.5f, a.y - ny * w0 * 0.5f),
-            Offset(c.x - nx * w1 * 0.5f, c.y - ny * w1 * 0.5f),
-            1f * u
-        )
-        drawLine(color.copy(alpha = (0.25f + 0.55f * ext) * al), a, c, 1.1f * u, StrokeCap.Round)
+    // --- планктон: крошечные огоньки медленно всплывают ---
+    for (n in 0 until 26) {
+        val tt = frac(hash01(n * 3 + 2) + t * (0.018f + 0.035f * hash01(n * 3 + 3)))
+        val px = cx + (hash01(n * 3 + 1) - 0.5f) * w * 0.92f + sin(t * 0.7f + n) * 8f * u
+        val py = h * (0.96f - 0.92f * tt)
+        val a = sin(PI.toFloat() * tt) * (0.14f + 0.40f * ext)
+        val pr = (1.0f + 1.6f * hash01(n * 3 + 4)) * u
+        drawCircle(color2.copy(alpha = a), pr, Offset(px, py))
+        drawCircle(color2.copy(alpha = a * 0.25f), pr * 3f, Offset(px, py))
     }
 
-    fun ball(pt: Offset, r: Float, al: Float) {
-        drawCircle(
-            Brush.radialGradient(
-                listOf(lightenColor(steel, 0.55f).copy(alpha = al), Color(0xFF0E141D).copy(alpha = al)),
-                center = Offset(pt.x - r * 0.35f, pt.y - r * 0.4f),
-                radius = r * 1.7f
-            ),
-            r,
-            pt
-        )
-        drawCircle(color2.copy(alpha = (0.30f + 0.45f * ext) * al), r, pt, style = Stroke(0.9f * u))
-    }
-
-    fun leg(i: Int) {
-        val th = (i + 0.5f) * DEV_TAU / 8f
-        val cs = cos(th)
-        val sn = sin(th)
-        val pf = 1f + 0.22f * sn
-        val ph = t * 5f + i * 1.57f
-        val step = max(0f, sin(ph)) * ext
-        val reach = reachMax * (1f + 0.08f * sin(ph * 0.5f) * ext)
-        val foot = Offset(cx + cs * reach, gy + sn * reach * sq - step * h * 0.035f)
-        val hip = Offset(cx + cs * b * 0.95f, bodyY + sn * b * 0.45f + b * 0.14f)
-        val dvx = foot.x - hip.x
-        val dvy = foot.y - hip.y
-        val lf = h * (0.07f + 0.07f * ext) + step * h * 0.025f
-        val k1 = Offset(hip.x + dvx * 0.30f + cs * h * 0.02f, hip.y + dvy * 0.30f - lf * 1.25f)
-        val k2 = Offset(hip.x + dvx * 0.70f, hip.y + dvy * 0.70f - lf * 0.55f)
-        val al = if (sn < 0f) 0.72f else 1f
-
-        // луч от лапы к центру «паутины» и бегущий пакет данных
-        if (ext > 0.01f) {
-            drawLine(color2.copy(alpha = 0.12f * ext), foot, gc, 1f * u)
-            val f = frac(t * 1.3f + i * 0.17f)
-            drawCircle(color2.copy(alpha = 0.8f * ext), 2.2f * u, Offset(foot.x + (gc.x - foot.x) * f, foot.y + (gc.y - foot.y) * f))
-        }
-
-        seg(hip, k1, 4.6f * u * pf, 3.5f * u * pf, al)
-        seg(k1, k2, 3.5f * u * pf, 2.6f * u * pf, al)
-        seg(k2, foot, 2.5f * u * pf, 0.9f * u * pf, al)
-        ball(k1, 3.9f * u * pf, al)
-        ball(k2, 3.0f * u * pf, al)
-        ball(hip, 4.8f * u * pf, al)
-
-        // «касание»: круг у лапы и узел найденного устройства
-        val rt = frac(t * 0.8f + i * 0.125f)
-        val rr = (4f + 22f * rt) * u
-        drawOval(
-            color2.copy(alpha = (1f - rt) * ext * 0.5f * al),
-            Offset(foot.x - rr, foot.y - rr * 0.4f),
-            Size(2f * rr, 2f * rr * 0.4f),
-            style = Stroke(1.4f * u)
-        )
-        val nodeOn = smooth01((st - 0.8f - i * 0.4f) / 0.3f) * ext
-        if (nodeOn > 0.01f) {
-            hexPath(foot.x, foot.y, 6.5f * u * nodeOn, 0.55f, devPath)
-            drawPath(devPath, color2.copy(alpha = 0.9f * nodeOn))
-            drawPath(devPath, lightenColor(color2, 0.5f).copy(alpha = nodeOn), style = Stroke(1.1f * u))
-        } else {
-            drawCircle(color2.copy(alpha = (0.25f + 0.5f * ext) * al), 2.6f * u, foot)
-        }
-    }
-
-    for (i in 0 until 8) if (sin((i + 0.5f) * DEV_TAU / 8f) < 0f) leg(i)
-
-    // --- мачты-антенны на спине с «тарелками» ---
-    for (j in 0..2) {
-        val base = Offset(cx + (j - 1) * b * 0.55f, bodyY - b * 0.45f)
-        val sway = sin(t * 2.0f + j) * 6f * u
-        val tip = Offset(base.x + (j - 1) * 12f * u + sway, base.y - h * 0.12f * ext - h * 0.025f)
-        drawLine(Color(0xFF2B3A4A), base, tip, 2.6f * u, StrokeCap.Round)
-        drawLine(Color.White.copy(alpha = 0.22f), Offset(base.x - u, base.y), Offset(tip.x - u, tip.y), 0.9f * u)
-        val g = ext * (0.55f + 0.45f * sin(t * 6f + j))
-        drawOval(Color(0xFF1A2430), Offset(tip.x - 6f * u, tip.y - 2.4f * u), Size(12f * u, 4.8f * u))
-        drawOval(color2.copy(alpha = 0.35f + 0.55f * g), Offset(tip.x - 6f * u, tip.y - 2.4f * u), Size(12f * u, 4.8f * u), style = Stroke(1.1f * u))
-        drawCircle(Brush.radialGradient(listOf(color2.copy(alpha = 0.9f * g), Color.Transparent), center = tip, radius = 9f * u), 9f * u, tip)
-    }
-
-    // --- сканирующий конус вниз ---
+    // --- луч света от медузы вниз ---
     if (ext > 0.01f) {
         val p = devPath
         p.reset()
-        p.moveTo(cx - b * 0.35f, bodyY + b * 0.55f)
-        p.lineTo(cx + b * 0.35f, bodyY + b * 0.55f)
-        p.lineTo(cx + reachMax * 0.5f, gy)
-        p.lineTo(cx - reachMax * 0.5f, gy)
+        p.moveTo(cx - bwW * 0.55f, rimY)
+        p.lineTo(cx + bwW * 0.55f, rimY)
+        p.lineTo(cx + reachMax * 0.55f, gy)
+        p.lineTo(cx - reachMax * 0.55f, gy)
         p.close()
         drawPath(
             p,
             Brush.verticalGradient(
-                listOf(color.copy(alpha = 0.26f * ext), color.copy(alpha = 0.02f)),
-                startY = bodyY,
+                listOf(color.copy(alpha = 0.20f * ext), color.copy(alpha = 0.01f)),
+                startY = rimY,
                 endY = gy
             )
         )
     }
 
-    // --- корпус: нижний бронеблок, орбитальное кольцо (задняя часть), купол, глаз ---
-    val hullW = b * 1.18f
-    drawOval(
-        Brush.verticalGradient(listOf(Color(0xFF26313F), Color(0xFF05080D)), startY = bodyY, endY = bodyY + b * 0.9f),
-        Offset(cx - hullW, bodyY + b * 0.05f),
-        Size(hullW * 2f, b * 0.95f)
-    )
-    drawOval(color.copy(alpha = 0.30f + 0.45f * ext), Offset(cx - hullW, bodyY + b * 0.05f), Size(hullW * 2f, b * 0.95f), style = Stroke(1.2f * u))
-
-    val ringW = b * 1.62f
-    val ringH = ringW * 0.30f
-    val ringCy = bodyY + b * 0.10f
-    if (ext > 0.02f) {
-        drawArc(
-            color2.copy(alpha = 0.35f * ext), 180f, 180f, false,
-            Offset(cx - ringW, ringCy - ringH), Size(ringW * 2f, ringH * 2f), style = Stroke(1.6f * u)
+    // --- щупальца: во сне свисают и качаются, при поиске тянутся к узлам сети и ощупывают их ---
+    for (i in 0..9) {
+        val fx = i / 9f
+        val sx = cx + bwW * (-0.88f + 1.76f * fx)
+        val sy = rimY + lobeD * 0.5f
+        val node = Offset(cx + (fx - 0.5f) * 2f * reachMax * 0.95f, gy + (hash01(i * 7 + 3) - 0.5f) * h * 0.035f)
+        val hangTip = Offset(
+            sx + (fx - 0.5f) * w * 0.05f + sin(t * 1.3f + i) * 7f * u,
+            sy + h * (0.25f + 0.05f * hash01(i * 5 + 1))
         )
-    }
+        val reach = ext * smooth01((st - 0.2f - i * 0.36f) / 0.7f)
+        val tip = Offset(hangTip.x + (node.x - hangTip.x) * reach, hangTip.y + (node.y - hangTip.y) * reach)
+        val dx = tip.x - sx
+        val dy = tip.y - sy
+        val len = sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+        val nx = -dy / len
+        val ny = dx / len
+        val amp = (6f + 7f * ext * (1f - reach)) * u
+        val speed = 1.5f + 1.5f * ext
 
-    // купол корпуса
-    val domeW = b * 1.0f
-    val domeH = b * 0.78f
-    val domeCy = bodyY - b * 0.10f
-    drawOval(
-        Brush.radialGradient(
-            listOf(lightenColor(steel, 0.6f), Color(0xFF2A3A4C), Color(0xFF080D14)),
-            center = Offset(cx - b * 0.32f, domeCy - b * 0.45f),
-            radius = b * 1.55f
-        ),
-        Offset(cx - domeW, domeCy - domeH),
-        Size(domeW * 2f, domeH * 2f)
-    )
-    // швы бронепластин
-    for (j in -2..2) {
-        drawLine(
-            Color.Black.copy(alpha = 0.40f),
-            Offset(cx + j * b * 0.17f, domeCy - domeH * 0.92f),
-            Offset(cx + j * b * 0.58f, domeCy + domeH * 0.55f),
-            1f * u
-        )
-    }
-    drawOval(color.copy(alpha = 0.40f + 0.50f * ext), Offset(cx - domeW, domeCy - domeH), Size(domeW * 2f, domeH * 2f), style = Stroke(1.5f * u))
-    // блик на куполе
-    drawOval(
-        Color.White.copy(alpha = 0.16f),
-        Offset(cx - b * 0.62f, domeCy - domeH * 0.82f),
-        Size(b * 0.8f, b * 0.30f)
-    )
+        fun px(uu: Float): Float {
+            val off = sin(t * speed + i * 0.9f - uu * 6f) * amp * uu * (1f - 0.8f * reach)
+            return sx + dx * uu + nx * off
+        }
 
-    // глаз-сканер: сонный — тонкая щель, при поиске раскрывается
-    val eyeC = Offset(cx, domeCy + b * 0.12f)
-    val eyeR = b * 0.40f
-    val open = 0.14f + 0.86f * ext
-    drawOval(Color(0xFF04070B), Offset(eyeC.x - eyeR * 1.15f, eyeC.y - eyeR * 1.15f * open), Size(eyeR * 2.3f, eyeR * 2.3f * open))
-    if (ext > 0.05f) {
-        val irisR = eyeR * 0.88f
-        drawOval(
-            Brush.radialGradient(
-                listOf(Color.White.copy(alpha = 0.95f), color2.copy(alpha = 0.95f), color.copy(alpha = 0.55f)),
-                center = eyeC,
-                radius = irisR
-            ),
-            Offset(eyeC.x - irisR, eyeC.y - irisR * open),
-            Size(irisR * 2f, irisR * 2f * open)
-        )
-        for (k in 0..2) {
-            val a0 = (t * 160f + k * 120f) % 360f
-            drawArc(
-                Color.White.copy(alpha = 0.55f * ext), a0, 55f, false,
-                Offset(eyeC.x - irisR, eyeC.y - irisR * open), Size(irisR * 2f, irisR * 2f * open),
-                style = Stroke(1.3f * u, cap = StrokeCap.Round)
+        fun py(uu: Float): Float {
+            val off = sin(t * speed + i * 0.9f - uu * 6f) * amp * uu * (1f - 0.8f * reach)
+            return sy + dy * uu + ny * off
+        }
+
+        val p = devPath2
+        p.reset()
+        p.moveTo(sx, sy)
+        for (k in 1..16) {
+            val uu = k / 16f
+            p.lineTo(px(uu), py(uu))
+        }
+        drawPath(p, color.copy(alpha = (0.10f + 0.12f * ext)), style = Stroke(4.5f * u, cap = StrokeCap.Round))
+        drawPath(p, color2.copy(alpha = 0.40f + 0.45f * ext), style = Stroke(1.3f * u, cap = StrokeCap.Round))
+
+        // «пакет данных» бежит по щупальцу
+        if (ext > 0.01f) {
+            val f = frac(t * 0.9f + i * 0.13f)
+            val pk = Offset(px(f), py(f))
+            drawCircle(Brush.radialGradient(listOf(color2.copy(alpha = 0.9f * ext), Color.Transparent), center = pk, radius = 6f * u), 6f * u, pk)
+            drawCircle(lightenColor(color2, 0.5f).copy(alpha = ext), 1.6f * u, pk)
+        }
+
+        // конец щупальца и узел найденного устройства
+        val end = Offset(px(1f), py(1f))
+        val nodeOn = smooth01((st - 0.8f - i * 0.36f) / 0.3f) * ext
+        if (nodeOn > 0.01f) {
+            hexPath(node.x, node.y, 6.5f * u * nodeOn, 0.55f, devPath)
+            drawPath(devPath, color2.copy(alpha = 0.9f * nodeOn))
+            drawPath(devPath, lightenColor(color2, 0.5f).copy(alpha = nodeOn), style = Stroke(1.1f * u))
+            val rt = frac(t * 0.8f + i * 0.1f)
+            val rr = (4f + 20f * rt) * u
+            drawOval(
+                color2.copy(alpha = (1f - rt) * nodeOn * 0.5f),
+                Offset(node.x - rr, node.y - rr * 0.4f),
+                Size(2f * rr, 2f * rr * 0.4f),
+                style = Stroke(1.3f * u)
             )
+        } else {
+            drawCircle(color2.copy(alpha = 0.20f + 0.35f * ext), 2.4f * u, node)
         }
-        drawCircle(Brush.radialGradient(listOf(color2.copy(alpha = 0.55f * ext), Color.Transparent), center = eyeC, radius = eyeR * 2.4f), eyeR * 2.4f, eyeC)
-    } else {
-        drawLine(color2.copy(alpha = 0.55f), Offset(eyeC.x - eyeR, eyeC.y), Offset(eyeC.x + eyeR, eyeC.y), 1.3f * u, StrokeCap.Round)
-    }
-    // боковые сенсоры
-    for (j in 0..1) {
-        val sx = cx + (if (j == 0) -1f else 1f) * b * 0.68f
-        val sy = domeCy + b * 0.28f
-        val a = (0.15f + 0.85f * ext) * (0.65f + 0.35f * sin(t * 7f + j * 1.7f))
-        drawCircle(Brush.radialGradient(listOf(color2.copy(alpha = 0.8f * a), Color.Transparent), center = Offset(sx, sy), radius = b * 0.30f), b * 0.30f, Offset(sx, sy))
-        drawCircle(lightenColor(color2, 0.35f).copy(alpha = a), b * 0.08f, Offset(sx, sy))
-    }
-    if (ext > 0.05f) {
-        val y = domeCy - domeH * 0.6f + frac(t * 1.2f) * domeH * 1.2f
-        drawLine(lightenColor(color2, 0.3f).copy(alpha = 0.35f * ext), Offset(cx - domeW * 0.8f, y), Offset(cx + domeW * 0.8f, y), 1.2f * u)
+        drawCircle(color2.copy(alpha = (0.35f + 0.5f * ext)), 2.0f * u, end)
     }
 
-    // орбитальное кольцо — передняя часть и бегущие узлы
-    if (ext > 0.02f) {
-        drawArc(
-            color2.copy(alpha = 0.75f * ext), 0f, 180f, false,
-            Offset(cx - ringW, ringCy - ringH), Size(ringW * 2f, ringH * 2f), style = Stroke(2f * u)
+    // --- ротовые лопасти под куполом: четыре широкие волнистые ленты ---
+    for (j in 0..3) {
+        val bx = cx + (j - 1.5f) * bwW * 0.30f
+        val armL = h * (0.11f + 0.05f * ext) * (1f + 0.10f * s)
+        val p = devPath2
+        p.reset()
+        p.moveTo(bx, rimY + lobeD * 0.3f)
+        for (k in 1..10) {
+            val uu = k / 10f
+            p.lineTo(bx + sin(t * (1.8f + 0.8f * ext) + j * 1.4f - uu * 5f) * 6f * u * uu, rimY + lobeD * 0.3f + armL * uu)
+        }
+        drawPath(p, color2.copy(alpha = 0.22f * dim), style = Stroke(6f * u, cap = StrokeCap.Round))
+        drawPath(p, color2.copy(alpha = 0.55f * dim), style = Stroke(1.4f * u, cap = StrokeCap.Round))
+    }
+
+    // --- купол ---
+    val bell = devPath
+    bell.reset()
+    for (i in 0..28) {
+        val th = PI.toFloat() + PI.toFloat() * i / 28f
+        val sv = -sin(th)               // 0..1..0
+        val x = cx + cos(th) * bwW
+        val y = rimY - Math.pow(sv.toDouble(), 0.85).toFloat() * bhH
+        if (i == 0) bell.moveTo(x, y) else bell.lineTo(x, y)
+    }
+    val lobes = 7
+    for (j in 1..lobes * 4) {
+        val x = cx + bwW - 2f * bwW * j / (lobes * 4f)
+        val li = (j - 1) / 4
+        val depth = lobeD * (1f + 0.25f * sin(t * 2.2f + li))
+        bell.lineTo(x, rimY + depth * abs(sin(PI.toFloat() * j / 4f)))
+    }
+    bell.close()
+
+    drawPath(
+        bell,
+        Brush.verticalGradient(
+            listOf(
+                color2.copy(alpha = 0.52f * dim + 0.10f),
+                color.copy(alpha = 0.30f * dim + 0.08f),
+                color.copy(alpha = 0.14f * dim + 0.04f)
+            ),
+            startY = rimY - bhH,
+            endY = rimY + lobeD
         )
-        for (k in 0..2) {
-            val a = t * 2.2f + k * DEV_TAU / 3f
-            val px = cx + cos(a) * ringW
-            val py = ringCy + sin(a) * ringH
-            val front = if (sin(a) >= 0f) 1f else 0.45f
-            drawCircle(Brush.radialGradient(listOf(color2.copy(alpha = 0.9f * ext * front), Color.Transparent), center = Offset(px, py), radius = 7f * u), 7f * u, Offset(px, py))
-            drawCircle(Color.White.copy(alpha = 0.9f * ext * front), 1.8f * u, Offset(px, py))
-        }
+    )
+    // ребра купола
+    for (r in -3..3) {
+        val topP = Offset(cx + r * bwW * 0.05f, rimY - bhH * 0.96f)
+        val midP = Offset(cx + r * bwW * 0.27f, rimY - bhH * 0.50f)
+        val botP = Offset(cx + r * bwW * 0.30f, rimY)
+        val ra = (0.10f + 0.16f * ext)
+        drawLine(color2.copy(alpha = ra), topP, midP, 1f * u)
+        drawLine(color2.copy(alpha = ra), midP, botP, 1f * u)
     }
+    // «сердце»: четыре светящихся лепестка внутри купола, ярче на расслаблении
+    val heart = (0.55f + 0.45f * (0.5f - 0.5f * s)) * (0.45f + 0.55f * ext)
+    for (k in 0..3) {
+        val a = k * DEV_TAU / 4f + t * 0.25f
+        val hc = Offset(domeC.x + cos(a) * bwW * 0.20f, domeC.y + bhH * 0.05f + sin(a) * bhH * 0.16f)
+        drawCircle(
+            Brush.radialGradient(listOf(lightenColor(color2, 0.35f).copy(alpha = 0.65f * heart), Color.Transparent), center = hc, radius = bwW * 0.26f),
+            bwW * 0.26f,
+            hc
+        )
+    }
+    drawCircle(
+        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.35f * heart), Color.Transparent), center = domeC, radius = bwW * 0.22f),
+        bwW * 0.22f,
+        domeC
+    )
+    // контур с неоновым ореолом
+    drawPath(bell, color.copy(alpha = 0.12f + 0.10f * ext), style = Stroke(7f * u))
+    drawPath(bell, color2.copy(alpha = 0.50f + 0.45f * ext), style = Stroke(1.6f * u))
+    // блик
+    drawArc(
+        Color.White.copy(alpha = 0.22f * dim + 0.06f), 205f, 48f, false,
+        Offset(cx - bwW * 0.80f, rimY - bhH * 0.80f), Size(bwW * 1.6f, bhH * 1.6f),
+        style = Stroke(2.2f * u, cap = StrokeCap.Round)
+    )
 
-    for (i in 0 until 8) if (sin((i + 0.5f) * DEV_TAU / 8f) >= 0f) leg(i)
-
-    // финальная вспышка: расходящееся кольцо
+    // финальная вспышка: расходящееся кольцо по полу
     val rf = ((st - 4.3f) / 0.7f).coerceIn(0f, 1f)
     if (rf > 0f && rf < 1f && ext > 0.5f) {
         val r = reachMax * (0.4f + 0.8f * rf)

@@ -227,6 +227,7 @@ fun ScreenScaffold(
     accent: Color = NeonCyan,
     titleSize: TextUnit = 24.sp,
     titleGap: Dp = 34.dp,
+    sidePadding: Dp = 16.dp,
     header: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -237,7 +238,7 @@ fun ScreenScaffold(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(16.dp)
+                .padding(horizontal = sidePadding, vertical = 16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Back3DButton(onClick = onBack, color = accent)

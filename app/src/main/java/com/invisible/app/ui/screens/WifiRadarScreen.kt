@@ -1142,7 +1142,7 @@ fun LanScanScreen(
         playFirst = { AudioEngine.playLanScan1() },
         playSecond = { AudioEngine.playLanScan2() },
         device = { aggressive, scanning, c1, c2 ->
-            if (aggressive) LanSpiderDevice(scanning = scanning, color = c1, color2 = c2)
+            if (aggressive) LanJellyfishDevice(scanning = scanning, color = c1, color2 = c2)
             else NetworkScannerView(scanning = scanning, color = c1, color2 = c2)
         },
         row = { d ->

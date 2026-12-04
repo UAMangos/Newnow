@@ -40,14 +40,14 @@ private fun filmColor(x: Float): Color {
 }
 
 /**
- * Эффект «Мыльные шары», рассчитан на 7 секунд (длительность задаётся в ExitCanvas, ход эффекта p = 0..1).
+ * Эффект «Мыльные шары», рассчитан на 7 секунд (durationMs = 7000 в ExitCanvas, ход эффекта p = 0..1).
  * Первая половина (p 0..0.5, ~3,5 с): от кнопки «ВЫХОД» быстро вылетают объёмные неоновые шары, растут,
  * покачиваются и заполняют весь экран. Вторая половина (p 0.5..1, ~3,5 с): шары лопаются, сначала редкие
  * хлопки, к концу каскад. Лопнул последний шар, экран гаснет в чёрный.
  */
 @Composable
 fun ExitOverlayBubbles(onDone: () -> Unit) {
-    ExitCanvas(onDone = onDone) { p -> drawBubblesExit(p) }
+    ExitCanvas(durationMs = 7000, onDone = onDone) { p -> drawBubblesExit(p) }
 }
 
 /**
