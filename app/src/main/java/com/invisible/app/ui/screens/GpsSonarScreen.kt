@@ -1825,12 +1825,16 @@ private fun DrawScope.drawSpace(
     // туманности и звёзды
     val n1 = Offset(w * 0.18f, h * 0.22f)
     drawCircle(
-        Brush.radialGradient(listOf(Color(0x3A5B2AA8), Color.Transparent), center = n1, radius = w * 0.75f),
+        GpsEarthBrushes.nebulaA.get(w, h, 0f, 0f) {
+            Brush.radialGradient(listOf(Color(0x3A5B2AA8), Color.Transparent), center = n1, radius = w * 0.75f)
+        },
         radius = w * 0.75f, center = n1
     )
     val n2 = Offset(w * 0.86f, h * 0.74f)
     drawCircle(
-        Brush.radialGradient(listOf(Color(0x2E0E8FA0), Color.Transparent), center = n2, radius = w * 0.8f),
+        GpsEarthBrushes.nebulaB.get(w, h, 0f, 0f) {
+            Brush.radialGradient(listOf(Color(0x2E0E8FA0), Color.Transparent), center = n2, radius = w * 0.8f)
+        },
         radius = w * 0.8f, center = n2
     )
     for (s in stars) {
@@ -2644,6 +2648,71 @@ private fun gpsBiomeAt(lat: Float): Color {
     return if (lat > 0f) GpsBiomes.first().second else GpsBiomes.last().second
 }
 
+/** Кисть, которая пересоздаётся только при смене ключа (размер, свечение и т. п.). */
+private class KeyedBrush {
+    private var a = Float.NaN
+    private var b = Float.NaN
+    private var c = Float.NaN
+    private var d = Float.NaN
+    private var brush: Brush? = null
+
+    fun get(ka: Float, kb: Float, kc: Float, kd: Float, build: () -> Brush): Brush {
+        val cur = brush
+        if (cur != null && ka == a && kb == b && kc == c && kd == d) return cur
+        val nb = build()
+        a = ka; b = kb; c = kc; d = kd; brush = nb
+        return nb
+    }
+}
+
+/**
+ * Готовые кисти и пути Земли. Кисти с центром в нуле и радиусом 1 рисуются через translate+scale,
+ * поэтому не пересоздаются при смене положения и размера Земли. Экран один, рисование идёт в одном потоке.
+ */
+private object GpsEarthBrushes {
+    val halo = KeyedBrush()
+    val fresnel = KeyedBrush()
+    val land = KeyedBrush()
+    val nebulaA = KeyedBrush()
+    val nebulaB = KeyedBrush()
+
+    val ocean: Brush = Brush.radialGradient(
+        0f to Color(0xFF4DB3F0),
+        0.40f to Color(0xFF1B6BC0),
+        0.78f to Color(0xFF0B3A78),
+        1f to Color(0xFF041A3A),
+        center = Offset(-0.30f, -0.34f),
+        radius = 1.5f
+    )
+    val terminator: Brush = Brush.radialGradient(
+        0f to Color.Transparent,
+        0.58f to Color.Transparent,
+        0.74f to Color(0xFF01030A).copy(alpha = 0.40f),
+        0.88f to Color(0xFF01030A).copy(alpha = 0.80f),
+        1f to Color(0xFF01030A).copy(alpha = 0.95f),
+        center = Offset(-0.52f, -0.58f),
+        radius = 1.9f
+    )
+    val specular: Brush = Brush.radialGradient(
+        listOf(Color.White, Color.Transparent),
+        center = Offset(-0.36f, -0.40f),
+        radius = 0.42f
+    )
+    val cloud: Brush = Brush.radialGradient(
+        listOf(Color.White, Color.Transparent),
+        center = Offset.Zero,
+        radius = 1f
+    )
+
+    /** Один путь на все многоугольники: каждый рисуется сразу после построения, затем путь очищается. */
+    val scratch = Path()
+
+    val clip = Path()
+    var clipX = Float.NaN
+    var clipY = Float.NaN
+    var clipR = Float.NaN
+}
+
 private fun DrawScope.drawGpsEarth(
     e: GpsEarth,
     cloudRot: Float,
@@ -2663,41 +2732,33 @@ private fun DrawScope.drawGpsEarth(
 
     // атмосфера снаружи (при сильном приближении за кадром)
     if (zoomScale < 3f) {
-        val halo = r * 1.20f
-        drawCircle(
+        val haloBrush = GpsEarthBrushes.halo.get(glow, 0f, 0f, 0f) {
             Brush.radialGradient(
                 0f to Color.Transparent,
                 0.82f to Color.Transparent,
                 0.845f to sky.copy(alpha = 0.50f + 0.20f * glow),
                 0.92f to sky.copy(alpha = 0.14f),
                 1f to Color.Transparent,
-                center = c,
-                radius = halo
-            ),
-            radius = halo,
-            center = c
-        )
+                center = Offset.Zero,
+                radius = 1.20f
+            )
+        }
+        withTransform({ translate(c.x, c.y); scale(r, r, Offset.Zero) }) {
+            drawCircle(haloBrush, radius = 1.20f, center = Offset.Zero)
+        }
     }
 
     // океан
-    drawCircle(
-        Brush.radialGradient(
-            0f to Color(0xFF4DB3F0),
-            0.40f to Color(0xFF1B6BC0),
-            0.78f to Color(0xFF0B3A78),
-            1f to Color(0xFF041A3A),
-            center = c + Offset(-0.30f * r, -0.34f * r),
-            radius = r * 1.5f
-        ),
-        radius = r,
-        center = c
-    )
+    withTransform({ translate(c.x, c.y); scale(r, r, Offset.Zero) }) {
+        drawCircle(GpsEarthBrushes.ocean, radius = 1f, center = Offset.Zero)
+    }
 
     val out = FloatArray(2)
 
     fun ringPath(pts: FloatArray): Path? {
         var any = false
-        val p = Path()
+        val p = GpsEarthBrushes.scratch
+        p.rewind()
         var i = 0
         while (i < pts.size) {
             val z = e.projInto(pts[i], pts[i + 1], e.rot, out)
@@ -2712,7 +2773,8 @@ private fun DrawScope.drawGpsEarth(
 
     fun pairPath(pts: List<Pair<Float, Float>>): Path? {
         var any = false
-        val p = Path()
+        val p = GpsEarthBrushes.scratch
+        p.rewind()
         for ((i, pt) in pts.withIndex()) {
             val z = e.projInto(pt.first, pt.second, e.rot, out)
             if (z > 0f) any = true
@@ -2723,29 +2785,38 @@ private fun DrawScope.drawGpsEarth(
         return p
     }
 
-    // биомы по широте с учётом наклона Земли
+    // биомы по широте с учётом наклона Земли: кисть пересоздаётся только при смене наклона, центра или радиуса
     val tl = e.tilt
-    val topLat = min(90f, 90f + tl)
-    val botLat = max(-90f, tl - 90f)
-    fun yAt(lat: Float): Float = c.y - r * sin((lat - tl) * GPS_DEG)
-    val stops = ArrayList<Pair<Float, Color>>()
-    val y0 = yAt(topLat)
-    val y1 = yAt(botLat)
-    stops.add(0f to gpsBiomeAt(topLat))
-    for ((lat, col) in GpsBiomes) {
-        if (lat < topLat - 0.5f && lat > botLat + 0.5f) {
-            val f = (yAt(lat) - y0) / (y1 - y0)
-            if (f > stops.last().first + 0.002f && f < 0.998f) stops.add(f to col)
+    val landBrush: Brush = GpsEarthBrushes.land.get(tl, c.y, r, 0f) {
+        val topLat = min(90f, 90f + tl)
+        val botLat = max(-90f, tl - 90f)
+        fun yAt(lat: Float): Float = c.y - r * sin((lat - tl) * GPS_DEG)
+        val stops = ArrayList<Pair<Float, Color>>()
+        val y0 = yAt(topLat)
+        val y1 = yAt(botLat)
+        stops.add(0f to gpsBiomeAt(topLat))
+        for ((lat, col) in GpsBiomes) {
+            if (lat < topLat - 0.5f && lat > botLat + 0.5f) {
+                val f = (yAt(lat) - y0) / (y1 - y0)
+                if (f > stops.last().first + 0.002f && f < 0.998f) stops.add(f to col)
+            }
+        }
+        stops.add(1f to gpsBiomeAt(botLat))
+        if (abs(y1 - y0) > 1f && stops.size >= 2) {
+            Brush.verticalGradient(*stops.toTypedArray(), startY = y0, endY = y1)
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFF4C8A44), Color(0xFF4C8A44)))
         }
     }
-    stops.add(1f to gpsBiomeAt(botLat))
-    val landBrush: Brush = if (abs(y1 - y0) > 1f && stops.size >= 2) {
-        Brush.verticalGradient(*stops.toTypedArray(), startY = y0, endY = y1)
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF4C8A44), Color(0xFF4C8A44)))
-    }
 
-    val clip = Path().apply { addOval(Rect(c, r)) }
+    val clip = GpsEarthBrushes.clip
+    if (GpsEarthBrushes.clipX != c.x || GpsEarthBrushes.clipY != c.y || GpsEarthBrushes.clipR != r) {
+        clip.rewind()
+        clip.addOval(Rect(c, r))
+        GpsEarthBrushes.clipX = c.x
+        GpsEarthBrushes.clipY = c.y
+        GpsEarthBrushes.clipR = r
+    }
     clipPath(clip) {
         // арктический лёд — только на общем плане
         if (zoomScale < 2f) {
@@ -2798,77 +2869,62 @@ private fun DrawScope.drawGpsEarth(
         // облака: дрейфуют чуть быстрее поверхности
         if (!far) {
             for (cl in GpsClouds) {
-                val g = e.proj(cl[0], cl[1], e.rot + cloudRot)
-                if (!g.vis || g.z < 0.05f) continue
-                val rad = cl[2] * r * (0.55f + 0.55f * g.z)
-                val a = cl[3] * (0.30f + 0.70f * g.z) * (1f - 0.7f * zoomT)
-                drawCircle(
-                    Brush.radialGradient(listOf(Color.White.copy(alpha = a), Color.Transparent), center = g.o, radius = rad),
-                    radius = rad,
-                    center = g.o
-                )
+                val gz = e.projInto(cl[0], cl[1], e.rot + cloudRot, out)
+                if (gz <= 0f || gz < 0.05f) continue
+                val rad = cl[2] * r * (0.55f + 0.55f * gz)
+                val a = cl[3] * (0.30f + 0.70f * gz) * (1f - 0.7f * zoomT)
+                val cx = out[0]
+                val cy = out[1]
+                withTransform({ translate(cx, cy); scale(rad, rad, Offset.Zero) }) {
+                    drawCircle(GpsEarthBrushes.cloud, radius = 1f, center = Offset.Zero, alpha = a.coerceIn(0f, 1f))
+                }
             }
         }
 
         // тень терминатора: «солнце» слева-сверху
         val lc = c + Offset(-0.52f * r, -0.58f * r)
         val lr = 1.9f * r
-        val night = Color(0xFF01030A)
-        drawCircle(
-            Brush.radialGradient(
-                0f to Color.Transparent,
-                0.58f to Color.Transparent,
-                0.74f to night.copy(alpha = 0.40f),
-                0.88f to night.copy(alpha = 0.80f),
-                1f to night.copy(alpha = 0.95f),
-                center = lc,
-                radius = lr
-            ),
-            radius = r,
-            center = c
-        )
+        withTransform({ translate(c.x, c.y); scale(r, r, Offset.Zero) }) {
+            drawCircle(GpsEarthBrushes.terminator, radius = 1f, center = Offset.Zero)
+        }
 
         // огни городов на ночной стороне
         if (!far) {
             var i = 0
             while (i < GpsCities.size) {
-                val g = e.proj(GpsCities[i], GpsCities[i + 1])
+                val gz = e.projInto(GpsCities[i], GpsCities[i + 1], e.rot, out)
                 i += 2
-                if (!g.vis || g.z < 0.06f) continue
-                val dx = g.o.x - lc.x
-                val dy = g.o.y - lc.y
+                if (gz <= 0f || gz < 0.06f) continue
+                val go = Offset(out[0], out[1])
+                val dx = go.x - lc.x
+                val dy = go.y - lc.y
                 val frac = sqrt(dx * dx + dy * dy) / lr
                 val nt = gpsSmooth((frac - 0.70f) / 0.18f)
                 if (nt < 0.02f) continue
-                drawCircle(Color(0xFFFFC857).copy(alpha = 0.35f * nt), 4f * u, g.o)
-                drawCircle(Color(0xFFFFF1B8).copy(alpha = 0.95f * nt), 1.3f * u, g.o)
+                drawCircle(Color(0xFFFFC857).copy(alpha = 0.35f * nt), 4f * u, go)
+                drawCircle(Color(0xFFFFF1B8).copy(alpha = 0.95f * nt), 1.3f * u, go)
             }
         }
 
         // блик океана
-        drawCircle(
-            Brush.radialGradient(
-                listOf(Color.White.copy(alpha = 0.20f * (1f - zoomT)), Color.Transparent),
-                center = c + Offset(-0.36f * r, -0.40f * r),
-                radius = r * 0.42f
-            ),
-            radius = r,
-            center = c
-        )
+        withTransform({ translate(c.x, c.y); scale(r, r, Offset.Zero) }) {
+            drawCircle(GpsEarthBrushes.specular, radius = 1f, center = Offset.Zero, alpha = (0.20f * (1f - zoomT)).coerceIn(0f, 1f))
+        }
         // атмосфера на краю диска (эффект Френеля)
         if (zoomScale < 3f) {
-            drawCircle(
+            val fresnelBrush = GpsEarthBrushes.fresnel.get(glow, 0f, 0f, 0f) {
                 Brush.radialGradient(
                     0f to Color.Transparent,
                     0.80f to Color.Transparent,
                     0.93f to sky.copy(alpha = 0.30f + 0.15f * glow),
                     1f to Color(0xFFBFE8FF).copy(alpha = 0.75f),
-                    center = c,
-                    radius = r
-                ),
-                radius = r,
-                center = c
-            )
+                    center = Offset.Zero,
+                    radius = 1f
+                )
+            }
+            withTransform({ translate(c.x, c.y); scale(r, r, Offset.Zero) }) {
+                drawCircle(fresnelBrush, radius = 1f, center = Offset.Zero)
+            }
         }
     }
     if (zoomScale < 3f) {
