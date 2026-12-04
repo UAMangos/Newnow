@@ -6,6 +6,9 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,9 +21,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import com.invisible.app.audio.AudioEngine
+import com.invisible.app.audio.MusicPulse
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -29,9 +36,9 @@ import kotlin.math.sin
 /**
  * Плазменный шар, нарисованный AGSL-шейдером (Android 13+, API 33).
  *
- * Шейдер считает каждый пиксель на GPU: тёмное НЕпрозрачное стекло с Френелем и бликом, яркое ядро-электрод,
- * живые извивающиеся нити с белой сердцевиной и цветным свечением (цвета складываются, как свет), ответвления.
- * Пульс мягкий: один вдох-выдох за 3,6 с (яркость ядра и длина нитей), без резких ударов.
+ * Шейдер считает каждый пиксель на GPU: тёмное НЕпрозрачное стекло с Френелем и бликом, яркое ядро,
+ * внутри текучие переливы трёх цветов со светящимися лентами, по краю шара острые огненные языки.
+ * Язычки пламени мягко дышат в такт музыке (сглаженный пульс, без рывков), сам шар пульсирует медленно (3,6 с).
  * На Android ниже 13 (или если шейдер не собрался) SplashScreen рисует прежний Canvas-вариант.
  */
 private const val PULSE_PERIOD_S = 3.6f
@@ -44,34 +51,21 @@ uniform float  iRadius;
 uniform float  iTime;
 uniform float  iPulse;
 uniform float  iPlasma;
+uniform float  iFlame;
 uniform float3 iColA;
 uniform float3 iColB;
+uniform float3 iColC;
 
 const float PI = 3.14159265;
 const float TAU = 6.28318531;
-
-float hsh(float n) {
-    return fract(sin(n * 12.9898 + 4.1414) * 43758.5453);
-}
-
-float wob(float r, float t, float s) {
-    return 0.50 * sin(r * 6.0 + t * 0.70 + s * 6.1)
-         + 0.30 * sin(r * 11.0 - t * 0.55 + s * 2.7)
-         + 0.20 * sin(r * 19.0 + t * 1.10 + s * 4.3);
-}
-
-// x = яркая сердцевина нити, y = мягкое свечение вокруг неё
-float2 strand(float r, float th, float a, float w) {
-    float d = abs(mod(th - a + PI, TAU) - PI) * r;
-    float q = d / w;
-    return float2(exp(-q * q), 0.38 * exp(-d / (w * 4.5)));
-}
 
 half4 main(float2 fragCoord) {
     float2 p = (fragCoord - iCenter) / iRadius;
     float r = length(p);
     float t = iTime;
     float pu = iPulse;
+    float fl = iFlame;
+    float gain = 0.35 + 0.65 * iPlasma;
 
     if (r > 3.0) {
         return half4(0.0, 0.0, 0.0, 0.0);
@@ -79,65 +73,62 @@ half4 main(float2 fragCoord) {
 
     float aa = 1.5 / iRadius;
     float inside = 1.0 - smoothstep(1.0 - aa, 1.0, r);
+    float th = atan(p.y, p.x);
 
-    // внешнее свечение: цветное и мягкое, складывается со светом фона
-    float gl = exp(-max(r - 1.0, 0.0) * 3.4) * (0.34 + 0.26 * pu) * (1.0 - smoothstep(1.3, 3.0, r));
-    float3 glowCol = mix(iColB, iColA, 0.35) * gl;
+    // внешнее свечение: цветное и мягкое
+    float gl = exp(-max(r - 1.0, 0.0) * 3.6) * (0.22 + 0.16 * pu) * (1.0 - smoothstep(1.3, 3.0, r));
+    float3 outCol = mix(iColB, iColA, 0.35) * gl;
+
+    // огненные языки по краю шара: острые, колышутся, высота мягко дышит в такт музыки
+    if (r > 0.94 && r < 1.8) {
+        float tw = sin(th * 17.0 + t * 3.1 + r * 22.0) * 0.012 + sin(th * 9.0 - t * 2.3 + r * 12.0) * 0.014;
+        float rr = r + tw;
+        float l1 = pow(1.0 - abs(sin(th * 3.0 + t * 0.9 + 1.2 * sin(th * 2.0 - t * 0.5))), 1.6);
+        float l2 = pow(1.0 - abs(sin(th * 5.0 - t * 1.3 + 1.5 * sin(th * 3.0 + t * 0.4))), 1.8);
+        float l3 = pow(1.0 - abs(sin(th * 8.0 + t * 1.9 + 1.0 * sin(th * 4.0 - t * 0.7))), 2.0);
+        float drive = 0.60 + 0.80 * fl;
+        float h = (0.10 + 0.42 * l1 + 0.20 * l2 + 0.10 * l3) * drive * (0.55 + 0.45 * gain);
+        float x = (rr - 0.97) / max(h, 0.02);
+        float dens = 1.0 - smoothstep(0.0, 1.0, x);
+        dens = dens * dens;
+        dens *= 0.80 + 0.20 * sin(th * 40.0 + r * 30.0 - t * 5.0);
+        float xc = clamp(x, 0.0, 1.0);
+        float3 fc = mix(float3(1.0, 0.72, 0.16), float3(1.0, 0.36, 0.05), smoothstep(0.0, 0.35, xc));
+        fc = mix(fc, float3(0.90, 0.08, 0.10), smoothstep(0.30, 0.85, xc));
+        fc = mix(fc, iColA, 0.35 * smoothstep(0.60, 1.0, xc));
+        outCol += fc * dens * (1.10 + 0.50 * fl) * gain;
+    }
 
     float3 body = float3(0.0, 0.0, 0.0);
     if (r < 1.02) {
         float z = sqrt(max(0.0, 1.0 - r * r));
-        float th = atan(p.y, p.x);
 
         // тёмное стекло с глубиной, светотень снизу справа
         float3 base = mix(float3(0.035, 0.015, 0.11), float3(0.10, 0.045, 0.26), r * r);
         base *= 1.0 - 0.38 * smoothstep(-0.1, 1.0, dot(p, float2(0.60, 0.80)));
-        base += mix(iColB, iColA, 0.5) * 0.11 * (1.0 - r) * (0.7 + 0.5 * pu);
 
-        float3 acc = float3(0.0, 0.0, 0.0);
-        float whiteAcc = 0.0;
+        // переливы цвета внутри: медленные текучие волны трёх цветов, без молний
+        float2 q = p * 1.6;
+        float tt = t * 0.35;
+        float f1 = sin(q.x * 2.2 + tt + 1.7 * sin(q.y * 1.9 - tt * 1.3));
+        float f2 = sin(q.y * 2.6 - tt * 0.8 + 1.5 * sin(q.x * 2.1 + tt * 1.1));
+        float f3 = sin((q.x + q.y) * 1.8 + tt * 0.6 + 2.0 * sin(length(q) * 3.5 - tt * 1.5));
+        float f = (f1 + f2 + f3) / 3.0 * 0.5 + 0.5;
+        float ang2 = th + 0.9 * sin(r * 3.0 - t * 0.4) + t * 0.12;
+        float ring = 0.5 + 0.5 * sin(ang2 * 3.0 + r * 5.0 - t * 0.8);
+        float3 flowCol = mix(mix(iColA, iColB, smoothstep(0.30, 0.70, f)), iColC, smoothstep(0.25, 0.75, ring));
+        float depth = 0.55 + 0.45 * (1.0 - r * r);
+        float3 lit = base + flowCol * (0.46 + 0.20 * pu) * depth * gain;
+        // светящиеся ленты там, где две волны совпадают
+        float rb = (f1 - f2) * 4.0;
+        float ribbon = exp(-rb * rb);
+        lit += mix(flowCol, float3(1.0, 1.0, 1.0), 0.12) * ribbon * 0.30 * depth * gain;
 
-        for (int i = 0; i < 11; i++) {
-            float fi = float(i);
-            float on = smoothstep(fi / 11.0 * 0.85, fi / 11.0 * 0.85 + 0.15, iPlasma);
-            if (on > 0.0) {
-                float h1 = hsh(fi + 1.0);
-                float h2 = hsh(fi + 17.0);
-                float a0 = TAU * (fi / 11.0 + 0.35 * h1 / 11.0 * 3.0) + 0.7 * sin(t * (0.10 + 0.06 * h2) + fi * 1.7);
-                float deep = step(0.5, fract(fi * 0.5));
-                float life = 0.70 + 0.30 * sin(t * (0.35 + 0.25 * h2) + fi * 2.3);
-                float reach = clamp(0.80 + 0.17 * h2 + 0.14 * (pu - 0.5), 0.5, 0.98);
-                float s = fi * 1.37;
-
-                float a = a0 + wob(r, t, s) * (0.06 + 0.42 * r);
-                float w = (0.007 + 0.008 * r) * (1.0 + 1.1 * deep);
-                float2 st = strand(r, th, a, w);
-
-                // ответвление от середины нити
-                float side = step(0.5, h1) * 2.0 - 1.0;
-                float bm = smoothstep(0.30, 0.65, r);
-                float ab = a + side * bm * (0.30 + 0.25 * h2) + wob(r, t * 1.3, s + 7.0) * 0.10 * bm;
-                float2 sb = strand(r, th, ab, w * 0.8);
-
-                float fade = smoothstep(reach + 0.03, reach - 0.07, r);
-                float fadeB = smoothstep(reach * 0.9 + 0.03, reach * 0.9 - 0.07, r);
-                float e = (r - reach) / 0.05;
-                float tip = exp(-e * e);
-                float k = on * life * (1.0 - 0.55 * deep);
-
-                float3 sc = mix(iColA, iColB, smoothstep(0.05, 0.95, r));
-                acc += sc * (st.y * fade + sb.y * fadeB * 0.7) * k * 1.2;
-                whiteAcc += (st.x * fade * (1.0 + 1.2 * tip) + sb.x * fadeB * 0.6) * k;
-            }
-        }
-
-        // ядро-электрод: бьётся мягко вместе с пульсом
+        // ядро: мягкое свечение в центре, дышит
         float coreSize = 0.0045 + 0.0030 * pu;
         float growth = 0.45 + 0.55 * iPlasma;
-        whiteAcc += exp(-(r * r) / coreSize) * (1.3 + 0.7 * pu) * growth;
-        acc += mix(iColA, iColB, 0.3) * exp(-r * 3.2) * (0.50 + 0.40 * pu) * growth;
-
-        float3 lit = base + acc + mix(float3(1.0, 1.0, 1.0), mix(iColA, iColB, 0.3), 0.30) * whiteAcc;
+        lit += mix(float3(1.0, 1.0, 1.0), mix(iColA, iColB, 0.3), 0.30) * exp(-(r * r) / coreSize) * (1.1 + 0.6 * pu) * growth;
+        lit += mix(iColA, iColB, 0.3) * exp(-r * 3.2) * (0.45 + 0.35 * pu) * growth;
 
         // Френель: светлый ободок по краю
         float fres = pow(1.0 - z, 3.0);
@@ -150,12 +141,11 @@ half4 main(float2 fragCoord) {
         float2 hq = p - float2(-0.43, -0.50);
         lit += float3(1.0, 1.0, 1.0) * exp(-dot(hq, hq) / 0.0022) * 0.60;
 
-        // мягкое ограничение яркости: цвета насыщенные, без грубых пересветов
         body = 1.0 - exp(-lit * 1.6);
     }
 
-    float3 outc = body * inside + glowCol * (1.0 - inside);
-    float ga = clamp(max(glowCol.r, max(glowCol.g, glowCol.b)), 0.0, 1.0);
+    float3 outc = body * inside + outCol * (1.0 - inside);
+    float ga = clamp(max(outCol.r, max(outCol.g, outCol.b)), 0.0, 1.0);
     float outA = clamp(inside + ga * (1.0 - inside), 0.0, 1.0);
     return half4(half3(outc), half(outA));
 }
@@ -183,27 +173,29 @@ class PlasmaBallHandle private constructor(
     var failed by mutableStateOf(false)
         private set
 
-    fun draw(scope: DrawScope, t: Float, plasma: Float, pulse: Float, cx: Float, cy: Float, radius: Float,
-             colA: Color, colB: Color) {
+    fun draw(scope: DrawScope, t: Float, plasma: Float, pulse: Float, flame: Float, cx: Float, cy: Float,
+             radius: Float, colA: Color, colB: Color, colC: Color) {
         if (Build.VERSION.SDK_INT < 33 || failed) return
         try {
-            drawApi33(scope, t, plasma, pulse, cx, cy, radius, colA, colB)
+            drawApi33(scope, t, plasma, pulse, flame, cx, cy, radius, colA, colB, colC)
         } catch (_: Throwable) {
             failed = true
         }
     }
 
     @RequiresApi(33)
-    private fun drawApi33(scope: DrawScope, t: Float, plasma: Float, pulse: Float, cx: Float, cy: Float,
-                          radius: Float, colA: Color, colB: Color) {
+    private fun drawApi33(scope: DrawScope, t: Float, plasma: Float, pulse: Float, flame: Float, cx: Float,
+                          cy: Float, radius: Float, colA: Color, colB: Color, colC: Color) {
         val sh = shader as RuntimeShader
         sh.setFloatUniform("iCenter", cx, cy)
         sh.setFloatUniform("iRadius", radius)
         sh.setFloatUniform("iTime", t)
         sh.setFloatUniform("iPulse", pulse)
         sh.setFloatUniform("iPlasma", plasma)
+        sh.setFloatUniform("iFlame", flame)
         sh.setFloatUniform("iColA", colA.red, colA.green, colA.blue)
         sh.setFloatUniform("iColB", colB.red, colB.green, colB.blue)
+        sh.setFloatUniform("iColC", colC.red, colC.green, colC.blue)
         scope.drawRect(brush = brush)
     }
 
@@ -223,14 +215,55 @@ class PlasmaBallHandle private constructor(
     }
 }
 
+/** Сглаженный «ритм музыки» для языков пламени: 0..1, меняется плавно (без рывков). */
+private class FlameState {
+    var v = 0.3f
+    var lastT = -1f
+}
+
+private fun kick(phase: Float, center: Float, width: Float): Float {
+    val d = (phase - center) / width
+    return exp(-d * d)
+}
+
 /**
  * Экран шара на шейдере: сам шар + тонкая полоса загрузки внизу (в режиме заставки по бездействию полосы нет).
  * [time] читается только на этапе рисования, поэтому рекомпозиций каждый кадр нет.
  */
 @Composable
 fun PlasmaBallLayer(ball: PlasmaBallHandle, time: () -> Float, idle: Boolean, skipAfterS: Float) {
+    val ctx = LocalContext.current
+    val fs = remember { FlameState() }
+
+    // на заставке по бездействию играет музыка главного экрана: подключаем анализатор и считаем пульс
+    // (если разрешения на звук нет, пульс идёт ровным «дыханием»)
+    if (idle) {
+        LaunchedEffect(Unit) {
+            var n = 0
+            while (true) {
+                if (n % 45 == 0) MusicPulse.tryAttach(ctx)
+                MusicPulse.tick()
+                n++
+                withFrameNanos { }
+            }
+        }
+    }
+
     Canvas(Modifier.fillMaxSize()) {
         val t = time()
+
+        // ритм для огня: из музыки главного экрана (idle) или из долей музыки запуска (доля 0,6 с)
+        val dtF = if (fs.lastT < 0f) 0f else (t - fs.lastT).coerceIn(0f, 0.1f)
+        fs.lastT = t
+        val drive = if (idle) {
+            MusicPulse.pulse.floatValue
+        } else if (AudioEngine.isMusicPlaying()) {
+            val ph = (t / 0.6f) % 1f
+            0.30f + 0.55f * kick(ph, 0.20f, 0.10f) + 0.20f * kick(ph, 0.70f, 0.08f)
+        } else {
+            0.25f + 0.15f * (0.5f - 0.5f * cos(t / PULSE_PERIOD_S * TWO_PI))
+        }
+        fs.v += (drive - fs.v) * (1f - exp(-dtF / 0.14f))
 
         // шар созревает до полной плазмы за 30 с; на заставке по бездействию сразу полный
         val lin = if (idle) 1f else (t / PLASMA_FULL_S).coerceIn(0f, 1f)
@@ -240,12 +273,13 @@ fun PlasmaBallLayer(ball: PlasmaBallHandle, time: () -> Float, idle: Boolean, sk
         val triT = t / 12f
         val core = triColor(triT + 0.05f)
         val shell = triColor(triT + 0.55f)
+        val third = triColor(triT + 0.30f)
 
         val cx = size.width / 2f + size.width * 0.014f * sin(t * 0.50f)
         val cy = size.height * 0.40f + size.height * 0.011f * sin(t * 0.80f + 1f)
         val radius = min(size.width, size.height) * 0.30f * (1f + 0.035f * pulse)
 
-        ball.draw(this, t, plasma, pulse, cx, cy, radius, core, shell)
+        ball.draw(this, t, plasma, pulse, fs.v.coerceIn(0f, 1f), cx, cy, radius, core, shell, third)
 
         if (idle) return@Canvas
 

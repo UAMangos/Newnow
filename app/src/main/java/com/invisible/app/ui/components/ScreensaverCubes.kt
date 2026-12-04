@@ -44,7 +44,7 @@ private val SoftNeon = arrayOf(
     Color(0xFF2EE6A8)
 )
 
-private const val COLS = 9                      // кубиков в ряду по ширине экрана
+private const val COLS = 15                     // кубиков в ряду по ширине экрана (мелкие, их много)
 private const val SQ3 = 1.7320508f
 private const val RIPPLES = 6
 private const val RIPPLE_LIFE = 1.4f           // секунд
@@ -82,8 +82,8 @@ private class WallState {
 /**
  * Заставка «Неоновые кубики»: стена из объёмных кубиков заполняет весь экран. Кубики не вращаются и стоят
  * на месте (плотная «изометрическая» укладка без пустот). Цвет переливается волной по всей стене, как
- * неоновая подсветка. Кубики мягко «дышат» в ритме сердцебиения (медленно, без резких рывков), музыка
- * добавляет лишь лёгкое свечение. Палец, который ведёт по экрану, зажигает кубики и пускает круги.
+ * неоновая подсветка. Ряды кубиков плавно поднимаются и опускаются волной (в ритме музыки: чем громче бас,
+ * тем больше размах), цвета переливаются сами. Палец, который ведёт по экрану, зажигает кубики и пускает круги.
  * Короткое касание (без движения) закрывает заставку.
  */
 @Composable
@@ -171,14 +171,17 @@ private fun DrawScope.drawCubeWall(t: Float, beatRaw: Float, face: Path, edge: P
 
     val sigma = w * 0.07f                      // ширина кольца-волны от пальца
     val holdR = w * 0.16f                      // радиус свечения под пальцем
-    val strokeGlow = 3.2f * u
-    val strokeThin = 1.1f * u
+    val strokeGlow = 2.4f * u
+    val strokeThin = 0.9f * u
 
     for (r in -1..rows) {
         val odd = (r and 1) == 1
+        // ряд плавно поднимается и опускается волной сверху вниз (период 4 с), музыка усиливает размах
+        val rowWave = sin(tau * 15f * t - r * 0.55f)
+        val lift = rad * 0.55f * rowWave * (0.45f + 0.55f * st.beat)
         for (c in -1..COLS) {
             val cx = c * dx + dx * 0.5f + (if (odd) dx * 0.5f else 0f)
-            val cy = r * dy + rad
+            val cy = r * dy + rad - lift
             val nx = cx / w
             val ny = cy / h
 
@@ -207,8 +210,8 @@ private fun DrawScope.drawCubeWall(t: Float, beatRaw: Float, face: Path, edge: P
             }
             flare = flare.coerceIn(0f, 1f)
 
-            val glow = (0.28f + 0.28f * wave + 0.20f * hb + music + 0.55f * flare).coerceIn(0f, 1f)
-            val hue = softNeon(t * 6f - (nx * 0.55f + ny * 0.35f))
+            val glow = (0.30f + 0.26f * wave + 0.16f * hb + 0.10f * rowWave + music + 0.55f * flare).coerceIn(0f, 1f)
+            val hue = softNeon(t * 10f - (nx * 0.90f + ny * 0.60f) + r * 0.07f)
 
             // размер дышит: между кубиками остаётся тонкий тёмный зазор
             val rs = rad * min(0.97f, 0.86f + 0.06f * hb + 0.04f * flare + 0.10f * music)

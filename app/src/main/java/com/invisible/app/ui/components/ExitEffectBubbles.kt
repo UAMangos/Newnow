@@ -29,7 +29,7 @@ private val FilmColors = arrayOf(
     Color(0xFF5B8CFF)
 )
 
-private const val BUBBLE_COUNT = 230
+private const val BUBBLE_COUNT = 420
 private const val BUBBLE_TAU = 6.2831855f
 
 private fun filmColor(x: Float): Color {
@@ -61,8 +61,8 @@ private fun DrawScope.drawSoapBubble(c: Offset, r: Float, a: Float, ph: Float, w
     val tint2 = filmColor(ph + 0.5f)
     // лёгкое покачивание формы: пузырь чуть сплющивается то по вертикали, то по горизонтали
     scale(1f + wob, 1f - wob, c) {
-        // неоновое свечение вокруг (мягкий ореол)
-        drawCircle(
+        // неоновое свечение вокруг (мягкий ореол); у самых мелких пузырей слои пропускаются ради плавности
+        if (r > 11f * u) drawCircle(
             Brush.radialGradient(
                 0.55f to tint.withA(0.0f),
                 0.74f to tint.withA(0.22f * a),
@@ -88,7 +88,7 @@ private fun DrawScope.drawSoapBubble(c: Offset, r: Float, a: Float, ph: Float, w
         )
         // внутренний объём: цветной свет, собравшийся в нижней-правой части шара
         val cc = Offset(c.x + r * 0.34f, c.y + r * 0.38f)
-        drawCircle(
+        if (r > 11f * u) drawCircle(
             Brush.radialGradient(
                 0.0f to tint2.withA(0.42f * a),
                 0.6f to tint2.withA(0.14f * a),
@@ -211,7 +211,7 @@ private fun DrawScope.drawBubblesExit(p: Float) {
         if (p < tb || p > tPop + POP_LEN) continue
         val age = p - tb
 
-        val rBase = (13f + 46f * exitHash01(n, 105) * exitHash01(n, 105) + 8f * exitHash01(n, 106)) * u
+        val rBase = (8f + 26f * exitHash01(n, 105) * exitHash01(n, 105) + 5f * exitHash01(n, 106)) * u
         val grow = exitSmooth(age / 0.07f)
         val r = rBase * (0.20f + 0.80f * grow)
 

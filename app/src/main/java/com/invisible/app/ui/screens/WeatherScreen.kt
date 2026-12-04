@@ -508,7 +508,7 @@ private fun WeatherContent() {
                     // дата и время: отдельный прозрачный виджет под погодой
                     DateTimeWidget()
 
-                    // локация без рамки: флаг, страна, город, район
+                    // локация без рамки: флаг, страна, город, район (порядок: страна, город, район)
                     val p = place
                     if (p != null && p.isUsable()) {
                         Row(
@@ -526,17 +526,17 @@ private fun WeatherContent() {
                             )
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                if (p.city.isNotBlank()) {
-                                    FitText(
-                                        text = p.city,
-                                        style = clearStyle(26, FontWeight.Medium, Color.White, LabelFont),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
                                 if (p.country.isNotBlank()) {
                                     FitText(
                                         text = p.country,
                                         style = clearStyle(20, FontWeight.Normal, Color.White.copy(alpha = 0.92f), SerifFont),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (p.city.isNotBlank()) {
+                                    FitText(
+                                        text = p.city,
+                                        style = clearStyle(22, FontWeight.Medium, Color.White, LabelFont),
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
@@ -552,7 +552,7 @@ private fun WeatherContent() {
                     }
                 }
 
-                // окно совета на всю ширину; маленькая кнопка стоит внутри окна, справа внизу
+                // окно совета на всю ширину; маленькая кнопка стоит в шапке окна, справа
                 AdviceFrame(
                     text = joke,
                     phase = phase,
@@ -615,7 +615,7 @@ private fun FitText(
 }
 
 /**
- * Маленькая объёмная кнопка: приглушённый оранжевый, тёмно-синий текст.
+ * Маленькая объёмная кнопка: приглушённый оранжевый, чёрный текст.
  * Видна «толщина» (нижний слой и тень), сверху блик; при нажатии верх вдавливается вниз.
  */
 @Composable
@@ -626,11 +626,11 @@ private fun RoundTipButton(
 ) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val lift = if (pressed) 1.dp else 5.dp          // высота «подъёма» верхней грани
-    val face = 52.dp
+    val lift = if (pressed) 1.dp else 4.dp          // высота «подъёма» верхней грани
+    val face = 40.dp
     Box(
         modifier = modifier
-            .size(width = face, height = face + 6.dp)
+            .size(width = face, height = face + 5.dp)
             .clickable(interactionSource = src, indication = null, onClick = onClick)
     ) {
         // мягкая тень на «земле»
@@ -650,7 +650,7 @@ private fun RoundTipButton(
         // боковая стенка (толщина кнопки)
         Box(
             Modifier
-                .offset(y = 6.dp)
+                .offset(y = 5.dp)
                 .size(face)
                 .clip(CircleShape)
                 .background(Color(0xFF8F5520))
@@ -658,7 +658,7 @@ private fun RoundTipButton(
         // верхняя грань
         Box(
             modifier = Modifier
-                .offset(y = 6.dp - lift)
+                .offset(y = 5.dp - lift)
                 .size(face)
                 .clip(CircleShape)
                 .background(
@@ -689,7 +689,7 @@ private fun RoundTipButton(
                 text,
                 maxLines = 1,
                 softWrap = false,
-                style = clearStyle(11, FontWeight.SemiBold, Color(0xFF0D2A5C), LabelFont).copy(shadow = null)
+                style = clearStyle(10, FontWeight.SemiBold, Color.Black, LabelFont).copy(shadow = null)
             )
         }
     }
@@ -698,7 +698,7 @@ private fun RoundTipButton(
 /**
  * Окно «совет синоптика»: без рамки, только мягкая стеклянная подложка с градиентом цвета.
  * Слева цветная планка, сверху «значок» с пульсирующей точкой, огромная кавычка-водяной знак,
- * текст курсивом, снизу тонкая линия-акцент; кнопка стоит внутри окна справа внизу.
+ * текст курсивом, снизу тонкая линия-акцент; кнопка стоит в шапке окна справа (не уезжает вниз при длинном тексте).
  */
 @Composable
 private fun AdviceFrame(
@@ -744,7 +744,7 @@ private fun AdviceFrame(
         Column(
             modifier = Modifier.padding(start = 22.dp, end = 14.dp, top = 14.dp, bottom = 8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
                         .size(9.dp)
@@ -758,6 +758,8 @@ private fun AdviceFrame(
                     text = "СОВЕТ СИНОПТИКА",
                     style = clearStyle(12, FontWeight.Bold, c1, LabelFont)
                 )
+                Spacer(Modifier.weight(1f))
+                action()
             }
             Spacer(Modifier.height(10.dp))
             Text(
@@ -781,7 +783,6 @@ private fun AdviceFrame(
                             RoundedCornerShape(1.dp)
                         )
                 )
-                action()
             }
         }
     }
