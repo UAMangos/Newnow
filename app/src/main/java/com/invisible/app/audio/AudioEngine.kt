@@ -396,7 +396,7 @@ object AudioEngine {
      * джаз. Повторный вызов, пока музыка уже играет, ничего не делает.
      */
     fun playHomeMusic() {
-        if (!enabled) return
+        if (!enabled || musicBlocked) return
         val gen = synchronized(homeLock) {
             if (homeActive) -1 else {
                 homeGen++
@@ -614,6 +614,22 @@ object AudioEngine {
         if (tr != null) fadeAndRelease(tr, durationMs)
     }
 
+    /** true, пока открыт экран погоды: музыка главного экрана не включается. */
+    @Volatile
+    private var musicBlocked = false
+
+    /** Вход в режим погоды: музыка главного экрана плавно стихает и не запускается. */
+    fun enterWeatherMode() {
+        musicBlocked = true
+        stopHomeMusic()
+    }
+
+    /** Выход из режима погоды: музыка главного экрана возвращается. */
+    fun leaveWeatherMode() {
+        musicBlocked = false
+        playHomeMusic()
+    }
+
     /** Приложение ушло с экрана (или экран погас): гасим фоновую музыку, чтобы она не играла «в пустоту». */
     fun silenceMusic() {
         stopHomeMusic()
@@ -724,6 +740,8 @@ object AudioEngine {
         val s = type.trim().lowercase()
         return when {
             has(s, "snow", "sleet", "blizzard", "снег", "снеж", "метел") -> "snow"
+            has(s, "sea", "ocean", "wave", "море", "морск", "океан", "волн") -> "sea"
+            has(s, "frost", "freez", "мороз", "стуж") -> "frost"
             has(s, "rain", "drizzle", "shower", "storm", "thunder", "drop",
                 "дожд", "ливен", "ливн", "морос", "гроз", "капл") -> "rain"
             has(s, "wind", "cloud", "overcast", "fog", "mist", "haze",
@@ -2659,6 +2677,8 @@ object AudioEngine {
             "rain" -> genRain()
             "wind" -> genWind()
             "snow" -> genSnow()
+            "sea" -> genSea()
+            "frost" -> genFrost()
             else -> genSun()
         }
     )
@@ -2811,6 +2831,63 @@ object AudioEngine {
         val r = reverb(x, 0.50, 1.4, 0.82)
         softLowpass(r, 1900.0, 2)
         highpass(r, 120.0, 1)
+        return r
+    }
+
+    /** Спокойное море: медленные накаты волн, мягкая пена на гребнях и далёкая глубина. */
+    private fun genSea(): DoubleArray {
+        val n = weatherLen()
+        val rnd = Random(88)
+        val body = DoubleArray(n) { rnd.nextDouble() * 2.0 - 1.0 }
+        softLowpass(body, 1100.0, 3)
+        highpass(body, 110.0, 1)
+        normalize(body, 1.0)
+        val foam = DoubleArray(n) { rnd.nextDouble() * 2.0 - 1.0 }
+        softLowpass(foam, 3200.0, 2)
+        highpass(foam, 1400.0, 1)
+        normalize(foam, 1.0)
+        val x = DoubleArray(n)
+        for (i in 0 until n) {
+            val t = i.toDouble() / SR
+            val w1 = 0.5 + 0.5 * sin(TWO_PI * t / LOOP_SEC * 2.0 - 1.0)
+            val w2 = 0.5 + 0.5 * sin(TWO_PI * t / LOOP_SEC * 3.0 + 0.6)
+            val swell = smooth(w1 * 0.65 + w2 * 0.35)
+            x[i] = body[i] * (0.10 + 0.30 * swell) + foam[i] * 0.07 * swell * swell
+        }
+        return reverb(x, 0.22, 1.0, 0.75)
+    }
+
+    /** Мороз: хрустальная тишина: холодный «воздух», тихий чистый пад и редкие высокие стеклянные нотки. */
+    private fun genFrost(): DoubleArray {
+        val n = weatherLen()
+        val total = LOOP_SEC + LOOP_FADE
+        val rnd = Random(66)
+        val x = DoubleArray(n) { rnd.nextDouble() * 2.0 - 1.0 }
+        softLowpass(x, 1500.0, 2)
+        highpass(x, 400.0, 1)
+        normalize(x, 1.0)
+        for (i in 0 until n) {
+            val t = i.toDouble() / SR
+            x[i] *= 0.07 * (0.6 + 0.4 * sin(TWO_PI * t / LOOP_SEC * 2.0 + 1.1))
+        }
+        val pad = doubleArrayOf(220.00, 329.63, 440.00)   // A3 E4 A4
+        for (k in pad.indices) {
+            val f = periodic(pad[k])
+            for (i in 0 until n) {
+                val t = i.toDouble() / SR
+                val lfo = 0.5 + 0.5 * sin(TWO_PI * t / LOOP_SEC * (1 + k % 2) + k * 1.7)
+                x[i] += 0.05 * lfo * sin(TWO_PI * f * t)
+            }
+        }
+        val bells = doubleArrayOf(880.00, 1046.50, 1318.51, 1568.00)
+        repeat((total / 2.2).toInt()) {
+            addPluck(
+                x, rnd.nextDouble() * (total - 0.5), bells[rnd.nextInt(bells.size)],
+                3.5, 0.045 + 0.035 * rnd.nextDouble(), 1.1, 0.30
+            )
+        }
+        val r = reverb(x, 0.55, 1.5, 0.84)
+        softLowpass(r, 2600.0, 2)
         return r
     }
 

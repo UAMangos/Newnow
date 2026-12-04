@@ -82,7 +82,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.Typeface
 import androidx.compose.ui.unit.dp
@@ -122,23 +124,25 @@ import kotlin.math.sin
 private const val REFRESH_MS = 10 * 60 * 1000L
 private const val RETRY_MS = 20 * 1000L
 
-/** Набор системных шрифтов Android: выразительные, но легко читаемые на любом экране. */
-private fun sysFont(name: String) =
-    FontFamily(Typeface(android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)))
+/**
+ * Каллиграфический рукописный шрифт для всего экрана погоды: файл res/font/script_font.ttf
+ * (имя строчными буквами, без пробелов). Пока файла нет, берётся системный рукописный шрифт.
+ */
+private var ScriptFont: FontFamily = FontFamily.Cursive
+private val DisplayFont: FontFamily get() = ScriptFont
+private val LabelFont: FontFamily get() = ScriptFont
+private val CondFont: FontFamily get() = ScriptFont
+private val SerifFont: FontFamily get() = ScriptFont
+private val ClearFont: FontFamily get() = ScriptFont
 
-/** Тонкий крупный шрифт для температуры. */
-private val DisplayFont = sysFont("sans-serif-light")
-
-/** Уверенный средний шрифт для подписей. */
-private val LabelFont = sysFont("sans-serif-medium")
-
-/** Узкий шрифт для чисел, времени и района. */
-private val CondFont = sysFont("sans-serif-condensed")
-
-/** Книжная антиква для страны и совета синоптика. */
-private val SerifFont = sysFont("serif")
-
-private val ClearFont = LabelFont
+@Composable
+private fun rememberScriptFont(): FontFamily {
+    val ctx = LocalContext.current
+    return remember {
+        val id = ctx.resources.getIdentifier("script_font", "font", ctx.packageName)
+        if (id != 0) FontFamily(Font(id)) else FontFamily.Cursive
+    }
+}
 
 private sealed class WState {
     object Loading : WState()
@@ -148,6 +152,12 @@ private sealed class WState {
 
 @Composable
 fun WeatherScreen(onBack: () -> Unit) {
+    ScriptFont = rememberScriptFont()
+    // музыка главного экрана на время погоды отключена, дальше играет только погодный звук
+    DisposableEffect(Unit) {
+        AudioEngine.enterWeatherMode()
+        onDispose { AudioEngine.leaveWeatherMode() }
+    }
     // заголовок внутри экрана убран: название «Погода» остаётся только на плитке главного экрана
     ScreenScaffold(title = "", onBack = onBack, accent = NeonAmber) {
         PermissionGate(
@@ -163,7 +173,7 @@ fun WeatherScreen(onBack: () -> Unit) {
 
 private fun tempText(v: Double): String {
     val r = Math.round(v).toInt()
-    return if (r < 0) "−${-r}°" else "$r°"
+    return if (r < 0) "-${-r}°" else "$r°"
 }
 
 // =====================================================================================
@@ -464,7 +474,7 @@ private fun WeatherContent() {
             val kind = WeatherTools.sceneOf(w.code)
 
             // фоновый звук погоды; при выходе с экрана плавно гаснет
-            WeatherSound(kind)
+            WeatherSound(kind, w.tempC, w.windKmh)
 
             // окно «совет синоптика» и круглая кнопка стоят в самом низу экрана
             val density = LocalDensity.current
@@ -511,28 +521,23 @@ private fun WeatherContent() {
                                     Text(
                                         text = p.country,
                                         style = clearStyle(20, FontWeight.SemiBold, Color.White, SerifFont)
-                                            .copy(letterSpacing = 0.2.sp)
+                                            .copy(letterSpacing = 0.sp)
                                     )
                                 }
                                 if (p.city.isNotBlank()) {
                                     Text(
                                         text = p.city,
                                         style = clearStyle(15, FontWeight.Medium, Color.White.copy(alpha = 0.92f), LabelFont)
-                                            .copy(letterSpacing = 0.4.sp)
+                                            .copy(letterSpacing = 0.sp)
                                     )
                                 }
                                 if (p.district.isNotBlank()) {
                                     Text(
                                         text = p.district,
                                         style = clearStyle(13, FontWeight.Normal, Color.White.copy(alpha = 0.70f), CondFont)
-                                            .copy(letterSpacing = 0.5.sp)
+                                            .copy(letterSpacing = 0.sp)
                                     )
                                 }
-                                Text(
-                                    text = coordLine(report),
-                                    style = clearStyle(12, FontWeight.Normal, Color.White.copy(alpha = 0.55f), CondFont)
-                                        .copy(letterSpacing = 0.4.sp)
-                                )
                             }
                         }
                     }
@@ -560,18 +565,6 @@ private fun WeatherContent() {
     }
 }
 
-/** Координаты, по которым получена погода: 50.4501° N, 30.5234° E · GPS ±8 м. */
-private fun coordLine(r: WeatherReport): String {
-    val lat = String.format(Locale.US, "%.4f° %s", kotlin.math.abs(r.lat), if (r.lat >= 0) "N" else "S")
-    val lon = String.format(Locale.US, "%.4f° %s", kotlin.math.abs(r.lon), if (r.lon >= 0) "E" else "W")
-    val src = when {
-        r.approximate -> "примерно, по IP"
-        r.fromGps -> "GPS" + (r.accuracyM?.let { " ±${it.toInt()} м" } ?: "")
-        else -> "по сети" + (r.accuracyM?.let { " ±${it.toInt()} м" } ?: "")
-    }
-    return "$lat, $lon · $src"
-}
-
 private fun clearStyle(
     size: Int,
     weight: FontWeight,
@@ -580,8 +573,8 @@ private fun clearStyle(
 ) = TextStyle(
     fontFamily = font,
     color = color,
-    fontSize = size.sp,
-    fontWeight = weight
+    fontSize = (size * 1.12f).sp,
+    fontWeight = FontWeight.Normal
 )
 
 /** Круглая неоновая кнопка. */
@@ -681,14 +674,14 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "СОВЕТ СИНОПТИКА",
-                    style = clearStyle(11, FontWeight.Bold, c1, LabelFont).copy(letterSpacing = 1.8.sp)
+                    style = clearStyle(11, FontWeight.Bold, c1, LabelFont).copy(letterSpacing = 0.sp)
                 )
             }
             Spacer(Modifier.height(10.dp))
             Text(
                 text = text,
                 style = clearStyle(16, FontWeight.Normal, Color.White, SerifFont)
-                    .copy(lineHeight = 23.sp, fontStyle = FontStyle.Italic, letterSpacing = 0.15.sp)
+                    .copy(lineHeight = 23.sp, letterSpacing = 0.sp)
             )
             Spacer(Modifier.height(12.dp))
             Box(
@@ -708,7 +701,7 @@ private fun AdviceFrame(text: String, phase: Float, modifier: Modifier = Modifie
 @Composable
 private fun DateTimeWidget() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val dateFmt = remember { SimpleDateFormat("d MMMM, EEEE", RU) }
+    val dateFmt = remember { SimpleDateFormat("d MMMM yyyy, EEEE", RU) }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", RU) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -731,25 +724,28 @@ private fun DateTimeWidget() {
         Text(
             text = timeFmt.format(date),
             style = clearStyle(24, FontWeight.Light, Color.White, CondFont)
-                .copy(letterSpacing = 1.2.sp, fontFeatureSettings = "tnum")
+                .copy(letterSpacing = 0.sp, fontFeatureSettings = "tnum")
         )
         Text(
             text = dateFmt.format(date),
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
             style = clearStyle(13, FontWeight.Medium, Color.White.copy(alpha = 0.80f), LabelFont)
-                .copy(letterSpacing = 0.6.sp)
+                .copy(letterSpacing = 0.sp, textAlign = TextAlign.End)
         )
     }
 }
 
 /** Мягкий фон из AudioEngine под текущую погоду; остановка при уходе с экрана. */
 @Composable
-private fun WeatherSound(kind: SceneKind) {
-    val type = when (kind) {
-        SceneKind.Thunder -> "thunderstorm"
-        SceneKind.Rain -> "rain"
-        SceneKind.Snow -> "snow"
-        SceneKind.Cloudy, SceneKind.Fog -> "clouds"
-        SceneKind.Clear, SceneKind.PartlyCloudy -> "clear"
+private fun WeatherSound(kind: SceneKind, tempC: Double, windKmh: Double) {
+    val type = when {
+        kind == SceneKind.Thunder || kind == SceneKind.Rain -> "rain"
+        kind == SceneKind.Snow -> "snow"
+        tempC <= -10.0 -> "frost"
+        windKmh >= 28.0 -> "wind"
+        kind == SceneKind.Cloudy || kind == SceneKind.Fog -> "wind"
+        tempC >= 20.0 -> "sea"
+        else -> "sun"
     }
     // повтор с тем же типом AudioEngine игнорирует, смена типа даёт плавный переход
     LaunchedEffect(type) { AudioEngine.playWeatherSound(type) }
@@ -772,8 +768,8 @@ private fun WeatherHero(
     ) = TextStyle(
         fontFamily = font,
         color = Color.White,
-        fontSize = size.sp,
-        fontWeight = weight,
+        fontSize = (size * 1.12f).sp,
+        fontWeight = FontWeight.Normal,
         fontFeatureSettings = if (tabular) "tnum" else null,
         shadow = Shadow(Color.Black.copy(alpha = 0.80f), Offset(0f, 2f), 6f)
     )
@@ -836,14 +832,21 @@ private fun WeatherHero(
                 .padding(horizontal = 24.dp, vertical = 28.dp)
         ) {
             Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(tempText(w.tempC), style = shadowed(62, FontWeight.Light, font = DisplayFont).copy(letterSpacing = (-1).sp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.padding(bottom = 7.dp)) {
-                    Text(WeatherTools.describe(w.code), style = shadowed(16, FontWeight.Medium).copy(letterSpacing = 0.3.sp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(tempText(w.tempC), style = shadowed(62, FontWeight.Light, font = DisplayFont).copy(letterSpacing = 0.sp))
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 7.dp)) {
                     Text(
-                        "Ощущается как ${tempText(w.feelsC)}  ·  ветер ${Math.round(w.windKmh)} км/ч",
-                        style = shadowed(13, FontWeight.Normal, font = CondFont).copy(letterSpacing = 0.3.sp)
+                        WeatherTools.describe(w.code).lowercase(RU),
+                        style = shadowed(16, FontWeight.Medium).copy(textAlign = TextAlign.End)
+                    )
+                    Text(
+                        "ощущается как ${tempText(w.feelsC)}",
+                        style = shadowed(13, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End)
+                    )
+                    Text(
+                        "ветер ${Math.round(w.windKmh)} км/ч",
+                        style = shadowed(13, FontWeight.Normal, font = CondFont).copy(textAlign = TextAlign.End)
                     )
                 }
             }
