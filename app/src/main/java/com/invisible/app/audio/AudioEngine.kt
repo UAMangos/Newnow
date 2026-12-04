@@ -630,6 +630,9 @@ object AudioEngine {
         playHomeMusic()
     }
 
+    /** true, пока играет музыка заставки или главного экрана. */
+    fun isMusicPlaying(): Boolean = splashActive || synchronized(homeLock) { homeActive }
+
     /** Приложение ушло с экрана (или экран погас): гасим фоновую музыку, чтобы она не играла «в пустоту». */
     fun silenceMusic() {
         stopHomeMusic()

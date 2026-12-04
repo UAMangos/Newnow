@@ -69,6 +69,7 @@ private const val DUST = 34            // искры, летящие по орб
 private const val RAYS = 28            // лучи-корона вокруг обода, вспыхивают на ударах
 private const val BOLTS = 4            // молнии из ядра к поверхности на ударах
 private const val BOLT_SEG = 7
+private const val FLAMES = 14             // нежные неоновые языки пламени по краю шара
 private const val PLASMA_FULL_S = 30f     // за сколько секунд шар полностью становится плазменным
 private const val PLASMA_ARCS = 14        // сколько плазменных нитей в полностью плазменном шаре
 private const val ARC_SEG = 8
@@ -198,6 +199,8 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
     val palette = IntArray(PAL)
     var lineShader: LinearGradient? = null
     var lastT = -1f
+    var musicT = -1f
+    var musicK = 1f   // 1 = музыка играет, 0 = тишина (шар дышит сам)
 
     // текущее преобразование
     private var cs = 1f
@@ -401,12 +404,18 @@ private class SplashGfx(private val edgeA: IntArray, private val edgeB: IntArray
 private fun argb(rgb: Int, a: Float): Int =
     ((a.coerceIn(0f, 1f) * 255f).toInt() shl 24) or (rgb and 0xFFFFFF)
 
+private val neonHsv = FloatArray(3)
+
+/**
+ * Осветление без белого: цвет становится ярче, но остаётся насыщенным неоновым
+ * (насыщенность не опускается ниже ~0.6, поэтому «белых» засветов нет).
+ */
 private fun mixWhite(rgb: Int, f: Float): Int {
     val k = f.coerceIn(0f, 1f)
-    val r = (rgb shr 16) and 0xFF
-    val g = (rgb shr 8) and 0xFF
-    val b = rgb and 0xFF
-    return (((r + (255 - r) * k).toInt()) shl 16) or (((g + (255 - g) * k).toInt()) shl 8) or (b + (255 - b) * k).toInt()
+    android.graphics.Color.colorToHSV(rgb or (0xFF shl 24), neonHsv)
+    neonHsv[1] = (neonHsv[1] * (1f - 0.30f * k)).coerceAtLeast(minOf(neonHsv[1], 0.60f))
+    neonHsv[2] = neonHsv[2] + (1f - neonHsv[2]) * k
+    return android.graphics.Color.HSVToColor(neonHsv) and 0xFFFFFF
 }
 
 /**
@@ -516,10 +525,24 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             val breath = 0.5f - 0.5f * cos(t / 4.2f * TWO_PI)          // 0..1, плавно туда-обратно
             val breath2 = 0.5f - 0.5f * cos(t / 6.3f * TWO_PI + 1.3f)  // медленная вторая гармоника
 
-            val b1 = beat(phase, 0.20f, 0.100f)   // бочка на каждую долю
-            val b2 = beat(phase, 0.70f, 0.080f)   // мягкий бас на слабой восьмой
-            val intensity = maxOf(b1, 0.7f * b2)
-            val scale = 1f + 0.035f * breath + 0.075f * b1 + 0.04f * b2
+            // играет ли музыка: плавный коэффициент 1..0 (удары бьют только под музыку)
+            if (gfx.musicT != t) {
+                val dtm = if (gfx.musicT < 0f) 1f else (t - gfx.musicT).coerceIn(0f, 0.2f)
+                gfx.musicT = t
+                val target = if (AudioEngine.isMusicPlaying()) 1f else 0f
+                gfx.musicK += (target - gfx.musicK) * (1f - exp(-dtm * 1.6f))
+            }
+            val mk = gfx.musicK
+            val quiet = 1f - mk
+            // в тишине шар сам надувается и сдувается, как плазма: две неравные медленные волны
+            val pbA = 0.5f - 0.5f * cos(t / 5.2f * TWO_PI)
+            val pbB = 0.5f - 0.5f * cos(t / 3.3f * TWO_PI + 0.9f)
+            val pb = 0.62f * pbA + 0.38f * pbB
+
+            val b1 = beat(phase, 0.20f, 0.100f) * mk   // бочка на каждую долю
+            val b2 = beat(phase, 0.70f, 0.080f) * mk   // мягкий бас на слабой восьмой
+            val intensity = maxOf(b1, 0.7f * b2, quiet * (0.20f + 0.25f * pb))
+            val scale = 1f + 0.035f * breath + 0.075f * b1 + 0.04f * b2 + quiet * 0.065f * pb
 
             // шар парит: плавный дрейф по кругу и лёгкая «подпрыгивающая» отдача на ударах
             val c = Offset(
@@ -646,7 +669,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 lp.color = argb(pcI, 0.70f * fadeIn)
                 cv.drawLines(gfx.arcBuf, 0, na, lp)
                 lp.strokeWidth = 0.9f * u
-                lp.color = argb(0xFFFFFF, 0.90f * fadeIn)
+                lp.color = argb(mixWhite(pcI, 0.6f), 0.90f * fadeIn)
                 cv.drawLines(gfx.arcBuf, 0, na, lp)
             }
 
@@ -718,6 +741,32 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                 style = Stroke(if (glow) 8.dp.toPx() else 1.8.dp.toPx())
             )
 
+            // --- нежные языки пламени по краю шара: неоновые, лениво тянутся наружу и переливаются ---
+            if (!glow) {
+                val flameAmp = 0.55f + 0.45f * plasma + 0.5f * intensity
+                for (q in 0 until FLAMES) {
+                    val hq = hash01(q * 9 + 4)
+                    val a0 = TWO_PI * q / FLAMES + 0.35f * sin(t * (0.20f + 0.05f * (q % 4)) + q * 2.1f) + t * 0.10f
+                    val flick = 0.5f + 0.5f * sin(t * (0.9f + 0.5f * hq) + q * 1.7f)
+                    val flick2 = 0.5f + 0.5f * sin(t * (1.6f + 0.7f * hq) + q * 0.6f + 1.3f)
+                    val len = radius * (0.10f + 0.20f * flick * (0.6f + 0.4f * flick2)) * flameAmp
+                    val sway = (0.30f + 0.25f * hq) * sin(t * (0.7f + 0.3f * hq) + q * 1.1f)
+                    val fc = lerp(core, shell, 0.5f + 0.5f * sin(t * 0.45f + q * 0.8f)).toArgb()
+                    val steps = 5
+                    for (st in 0 until steps) {
+                        val f = st / (steps - 1f)
+                        val ang = a0 + sway * f * f
+                        val rr = radius * 1.02f + len * f
+                        val fx = c.x + cos(ang) * rr
+                        val fy = c.y + sin(ang) * rr
+                        val sr = radius * (0.075f - 0.052f * f) * (0.8f + 0.4f * flick)
+                        val al = 0.26f * (1f - 0.75f * f) * (0.55f + 0.45f * flick) * flameAmp.coerceAtMost(1.4f)
+                        val col = if (st < 2) mixWhite(fc, 0.35f) else fc
+                        gfx.sprite(cv, gfx.glow, fx, fy, sr * 2.2f, argb(col, al))
+                    }
+                }
+            }
+
             // --- корона: лучи расходятся от обода, на ударах вытягиваются и вспыхивают ---
             if (!glow) {
                 var nr = 0
@@ -788,11 +837,11 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
             if (!glow) {
                 gfx.sprite(
                     cv, gfx.spec, c.x - radius * 0.38f, c.y - radius * 0.42f, radius * 0.62f,
-                    argb(0xFFFFFF, 0.20f + 0.10f * intensity)
+                    argb(mixWhite(shellI, 0.5f), 0.16f + 0.10f * intensity)
                 )
                 gfx.sprite(
                     cv, gfx.spec, c.x - radius * 0.44f, c.y - radius * 0.50f, radius * 0.13f,
-                    argb(0xFFFFFF, 0.65f)
+                    argb(mixWhite(shellI, 0.65f), 0.50f)
                 )
             }
 
@@ -848,7 +897,7 @@ fun SplashScreen(idle: Boolean = false, onFinished: () -> Unit) {
                     )
                     // яркая «искра» на переднем крае, пока идёт загрузка (маска, без градиента)
                     if (!full) {
-                        gfx.sprite(cv, gfx.glow, bx + fw, by + barH / 2f, barH * 4.2f, argb(0xFFFFFF, 0.9f))
+                        gfx.sprite(cv, gfx.glow, bx + fw, by + barH / 2f, barH * 4.2f, argb(mixWhite(shellI, 0.6f), 0.9f))
                     }
                 }
             }
