@@ -100,9 +100,7 @@ object WifiTools {
 
     /** Разрешения для экранов Wi-Fi: геолокация и (Android 13+) NEARBY_WIFI_DEVICES. */
     fun requiredPermissions(): List<String> {
-        val list = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        if (Build.VERSION.SDK_INT >= 33) list.add("android.permission.NEARBY_WIFI_DEVICES")
-        return list
+        return listOf(Manifest.permission.ACCESS_FINE_LOCATION, "android.permission.NEARBY_WIFI_DEVICES")
     }
 
     fun barsFromRssi(rssi: Int): Int = when {

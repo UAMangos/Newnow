@@ -1,8 +1,6 @@
 package com.invisible.app.ui.screens
 
 import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -20,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import com.invisible.app.audio.AudioEngine
@@ -34,120 +33,133 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Плазменный шар, нарисованный AGSL-шейдером (Android 13+, API 33).
+ * Плазменный шар, нарисованный AGSL-шейдером (проект работает только на Android 13+).
  *
  * Шейдер считает каждый пиксель на GPU: тёмное НЕпрозрачное стекло с Френелем и бликом, яркое ядро,
  * внутри текучие переливы трёх цветов со светящимися лентами, по краю шара острые огненные языки.
  * Язычки пламени мягко дышат в такт музыке (сглаженный пульс, без рывков), сам шар пульсирует медленно (3,6 с).
- * На Android ниже 13 (или если шейдер не собрался) SplashScreen рисует прежний Canvas-вариант.
+ * Если шейдер не собрался или упал при рисовании (экзотический драйвер), SplashScreen рисует прежний Canvas-вариант.
+ *
+ * Оптимизация под Adreno 618 (Mi 11 Lite): цвет и яркость считаются в half (fp16), фазы синусов остаются во float
+ * (время растёт без предела, в half они бы дрожали), atan считается только там, где нужен угол,
+ * pow с целой степенью заменены умножением, шейдер рисуется только в квадрате 2,2 радиуса вокруг шара (clipRect),
+ * на uniform уходит 5 вызовов вместо 9.
  */
 private const val PULSE_PERIOD_S = 3.6f
 private const val PLASMA_FULL_S = 30f
 private const val TWO_PI = (2.0 * PI).toFloat()
 
+/** Должно совпадать с порогом `r > 2.2` в шейдере. */
+private const val CLIP_RADII = 2.2f
+
 private const val AGSL = """
-uniform float2 iCenter;
-uniform float  iRadius;
-uniform float  iTime;
-uniform float  iPulse;
-uniform float  iPlasma;
-uniform float  iFlame;
+uniform float3 iCR;   // xy = центр шара в пикселях, z = радиус
+uniform float4 iP;    // x = время (с), y = пульс, z = плазма, w = пламя
 uniform float3 iColA;
 uniform float3 iColB;
 uniform float3 iColC;
 
-const float PI = 3.14159265;
-const float TAU = 6.28318531;
-
 half4 main(float2 fragCoord) {
-    float2 p = (fragCoord - iCenter) / iRadius;
+    float2 p = (fragCoord - iCR.xy) / iCR.z;
     float r = length(p);
-    float t = iTime;
-    float pu = iPulse;
-    float fl = iFlame;
-    float gain = 0.35 + 0.65 * iPlasma;
-
-    if (r > 3.0) {
-        return half4(0.0, 0.0, 0.0, 0.0);
+    if (r > 2.2) {
+        return half4(0.0);
     }
 
-    float aa = 1.5 / iRadius;
-    float inside = 1.0 - smoothstep(1.0 - aa, 1.0, r);
-    float th = atan(p.y, p.x);
+    // Фазы синусов остаются во float: время растёт без предела, в half фазы «дрожали» бы.
+    // Всё, что связано с цветом и яркостью, считается в half (fp16 на Adreno).
+    float t = iP.x;
+    half pu = half(iP.y);
+    half fl = half(iP.w);
+    half gain = half(0.35 + 0.65 * iP.z);
+    half3 colA = half3(iColA);
+    half3 colB = half3(iColB);
+    half3 colC = half3(iColC);
 
-    // внешнее свечение: цветное и мягкое
-    float gl = exp(-max(r - 1.0, 0.0) * 3.6) * (0.22 + 0.16 * pu) * (1.0 - smoothstep(1.3, 3.0, r));
-    float3 outCol = mix(iColB, iColA, 0.35) * gl;
+    half inside = half(1.0 - smoothstep(1.0 - 1.5 / iCR.z, 1.0, r));
 
-    // огненные языки по краю шара: острые, колышутся, высота мягко дышит в такт музыки
+    // внешнее свечение: цветное и мягкое, к r = 2.2 затухает в ноль (дальше шейдер не считается)
+    half gl = half(exp(-max(r - 1.0, 0.0) * 3.6) * (1.0 - smoothstep(1.3, 3.0, r)) * (1.0 - smoothstep(1.9, 2.2, r)))
+        * (0.22 + 0.16 * pu);
+    half3 outCol = mix(colB, colA, 0.35) * gl;
+
+    // угол нужен только огню и телу шара, на «пустом» свечении atan не считаем
     if (r > 0.94 && r < 1.8) {
+        float th = atan(p.y, p.x);
         float tw = sin(th * 17.0 + t * 3.1 + r * 22.0) * 0.012 + sin(th * 9.0 - t * 2.3 + r * 12.0) * 0.014;
-        float rr = r + tw;
-        float l1 = pow(1.0 - abs(sin(th * 3.0 + t * 0.9 + 1.2 * sin(th * 2.0 - t * 0.5))), 1.6);
-        float l2 = pow(1.0 - abs(sin(th * 5.0 - t * 1.3 + 1.5 * sin(th * 3.0 + t * 0.4))), 1.8);
-        float l3 = pow(1.0 - abs(sin(th * 8.0 + t * 1.9 + 1.0 * sin(th * 4.0 - t * 0.7))), 2.0);
-        float drive = 0.60 + 0.80 * fl;
-        float h = (0.10 + 0.42 * l1 + 0.20 * l2 + 0.10 * l3) * drive * (0.55 + 0.45 * gain);
-        float x = (rr - 0.97) / max(h, 0.02);
-        float dens = 1.0 - smoothstep(0.0, 1.0, x);
+        half s1 = half(sin(th * 3.0 + t * 0.9 + 1.2 * sin(th * 2.0 - t * 0.5)));
+        half s2 = half(sin(th * 5.0 - t * 1.3 + 1.5 * sin(th * 3.0 + t * 0.4)));
+        half s3 = half(sin(th * 8.0 + t * 1.9 + 1.0 * sin(th * 4.0 - t * 0.7)));
+        half l1 = pow(1.0 - abs(s1), 1.6);
+        half l2 = pow(1.0 - abs(s2), 1.8);
+        half l3 = (1.0 - abs(s3)) * (1.0 - abs(s3));
+        half drive = 0.60 + 0.80 * fl;
+        half h = (0.10 + 0.42 * l1 + 0.20 * l2 + 0.10 * l3) * drive * (0.55 + 0.45 * gain);
+        half x = half(r + tw - 0.97) / max(h, half(0.02));
+        half dens = 1.0 - smoothstep(0.0, 1.0, x);
         dens = dens * dens;
-        dens *= 0.80 + 0.20 * sin(th * 40.0 + r * 30.0 - t * 5.0);
-        float xc = clamp(x, 0.0, 1.0);
-        float3 fc = mix(float3(1.0, 0.72, 0.16), float3(1.0, 0.36, 0.05), smoothstep(0.0, 0.35, xc));
-        fc = mix(fc, float3(0.90, 0.08, 0.10), smoothstep(0.30, 0.85, xc));
-        fc = mix(fc, iColA, 0.35 * smoothstep(0.60, 1.0, xc));
+        dens *= 0.80 + 0.20 * half(sin(th * 40.0 + r * 30.0 - t * 5.0));
+        half xc = clamp(x, 0.0, 1.0);
+        half3 fc = mix(half3(1.0, 0.72, 0.16), half3(1.0, 0.36, 0.05), smoothstep(0.0, 0.35, xc));
+        fc = mix(fc, half3(0.90, 0.08, 0.10), smoothstep(0.30, 0.85, xc));
+        fc = mix(fc, colA, 0.35 * smoothstep(0.60, 1.0, xc));
         outCol += fc * dens * (1.10 + 0.50 * fl) * gain;
     }
 
-    float3 body = float3(0.0, 0.0, 0.0);
+    half3 body = half3(0.0);
     if (r < 1.02) {
-        float z = sqrt(max(0.0, 1.0 - r * r));
+        float th = atan(p.y, p.x);
+        half hr = half(r);
+        half r2 = hr * hr;
+        half z = sqrt(max(half(0.0), 1.0 - r2));
 
         // тёмное стекло с глубиной, светотень снизу справа
-        float3 base = mix(float3(0.035, 0.015, 0.11), float3(0.10, 0.045, 0.26), r * r);
-        base *= 1.0 - 0.38 * smoothstep(-0.1, 1.0, dot(p, float2(0.60, 0.80)));
+        half2 hpos = half2(p);
+        half3 base = mix(half3(0.035, 0.015, 0.11), half3(0.10, 0.045, 0.26), r2);
+        base *= 1.0 - 0.38 * smoothstep(-0.1, 1.0, dot(hpos, half2(0.60, 0.80)));
 
-        // переливы цвета внутри: медленные текучие волны трёх цветов, без молний
+        // переливы цвета внутри: медленные текучие волны трёх цветов (фазы во float)
         float2 q = p * 1.6;
         float tt = t * 0.35;
-        float f1 = sin(q.x * 2.2 + tt + 1.7 * sin(q.y * 1.9 - tt * 1.3));
-        float f2 = sin(q.y * 2.6 - tt * 0.8 + 1.5 * sin(q.x * 2.1 + tt * 1.1));
-        float f3 = sin((q.x + q.y) * 1.8 + tt * 0.6 + 2.0 * sin(length(q) * 3.5 - tt * 1.5));
-        float f = (f1 + f2 + f3) / 3.0 * 0.5 + 0.5;
-        float ang2 = th + 0.9 * sin(r * 3.0 - t * 0.4) + t * 0.12;
-        float ring = 0.5 + 0.5 * sin(ang2 * 3.0 + r * 5.0 - t * 0.8);
-        float3 flowCol = mix(mix(iColA, iColB, smoothstep(0.30, 0.70, f)), iColC, smoothstep(0.25, 0.75, ring));
-        float depth = 0.55 + 0.45 * (1.0 - r * r);
-        float3 lit = base + flowCol * (0.46 + 0.20 * pu) * depth * gain;
+        half f1 = half(sin(q.x * 2.2 + tt + 1.7 * sin(q.y * 1.9 - tt * 1.3)));
+        half f2 = half(sin(q.y * 2.6 - tt * 0.8 + 1.5 * sin(q.x * 2.1 + tt * 1.1)));
+        half f3 = half(sin((q.x + q.y) * 1.8 + tt * 0.6 + 2.0 * sin(length(q) * 3.5 - tt * 1.5)));
+        half f = (f1 + f2 + f3) / 3.0 * 0.5 + 0.5;
+        half ring = half(0.5 + 0.5 * sin((th + 0.9 * sin(r * 3.0 - t * 0.4) + t * 0.12) * 3.0 + r * 5.0 - t * 0.8));
+        half3 flowCol = mix(mix(colA, colB, smoothstep(0.30, 0.70, f)), colC, smoothstep(0.25, 0.75, ring));
+        half depth = 0.55 + 0.45 * (1.0 - r2);
+        half3 lit = base + flowCol * (0.46 + 0.20 * pu) * depth * gain;
         // светящиеся ленты там, где две волны совпадают
-        float rb = (f1 - f2) * 4.0;
-        float ribbon = exp(-rb * rb);
-        lit += mix(flowCol, float3(1.0, 1.0, 1.0), 0.12) * ribbon * 0.30 * depth * gain;
+        half rb = (f1 - f2) * 4.0;
+        half ribbon = exp(-rb * rb);
+        lit += mix(flowCol, half3(1.0), 0.12) * ribbon * 0.30 * depth * gain;
 
         // ядро: мягкое свечение в центре, дышит
-        float coreSize = 0.0045 + 0.0030 * pu;
-        float growth = 0.45 + 0.55 * iPlasma;
-        lit += mix(float3(1.0, 1.0, 1.0), mix(iColA, iColB, 0.3), 0.30) * exp(-(r * r) / coreSize) * (1.1 + 0.6 * pu) * growth;
-        lit += mix(iColA, iColB, 0.3) * exp(-r * 3.2) * (0.45 + 0.35 * pu) * growth;
+        half coreSize = 0.0045 + 0.0030 * pu;
+        half growth = 0.45 + 0.55 * half(iP.z);
+        half3 ab = mix(colA, colB, 0.3);
+        lit += mix(half3(1.0), ab, 0.30) * exp(-r2 / coreSize) * (1.1 + 0.6 * pu) * growth;
+        lit += ab * exp(-hr * 3.2) * (0.45 + 0.35 * pu) * growth;
 
         // Френель: светлый ободок по краю
-        float fres = pow(1.0 - z, 3.0);
-        lit += mix(iColB, float3(1.0, 1.0, 1.0), 0.30) * fres * (0.65 + 0.30 * pu);
-        lit += iColB * smoothstep(0.93, 1.0, r) * 0.35;
+        half omz = 1.0 - z;
+        half fres = omz * omz * omz;
+        lit += mix(colB, half3(1.0), 0.30) * fres * (0.65 + 0.30 * pu);
+        lit += colB * smoothstep(0.93, 1.0, hr) * 0.35;
 
         // блик сверху слева: большой мягкий и маленький яркий
-        float2 hp = (p - float2(-0.36, -0.42)) * float2(1.0, 1.7);
-        lit += float3(0.85, 0.92, 1.0) * exp(-dot(hp, hp) / 0.030) * 0.22;
-        float2 hq = p - float2(-0.43, -0.50);
-        lit += float3(1.0, 1.0, 1.0) * exp(-dot(hq, hq) / 0.0022) * 0.60;
+        half2 hp = (hpos - half2(-0.36, -0.42)) * half2(1.0, 1.7);
+        lit += half3(0.85, 0.92, 1.0) * exp(-dot(hp, hp) / 0.030) * 0.22;
+        half2 hq = hpos - half2(-0.43, -0.50);
+        lit += half3(1.0) * exp(-dot(hq, hq) / 0.0022) * 0.60;
 
         body = 1.0 - exp(-lit * 1.6);
     }
 
-    float3 outc = body * inside + outCol * (1.0 - inside);
-    float ga = clamp(max(outCol.r, max(outCol.g, outCol.b)), 0.0, 1.0);
-    float outA = clamp(inside + ga * (1.0 - inside), 0.0, 1.0);
-    return half4(half3(outc), half(outA));
+    half3 outc = body * inside + outCol * (1.0 - inside);
+    half ga = clamp(max(outCol.r, max(outCol.g, outCol.b)), 0.0, 1.0);
+    half outA = clamp(inside + ga * (1.0 - inside), 0.0, 1.0);
+    return half4(outc, outA);
 }
 """
 
@@ -162,12 +174,12 @@ private fun triColor(x: Float): Color {
 }
 
 /**
- * Обёртка над шейдером. Хранит RuntimeShader как Any, чтобы остальной код не зависел от API 33.
- * [createOrNull] возвращает null на Android ниже 13 или если шейдер не скомпилировался.
+ * Обёртка над шейдером. [RuntimeShader] и [ShaderBrush] создаются один раз; каждый кадр обновляются только uniform.
+ * [createOrNull] возвращает null, если шейдер не скомпилировался.
  */
 class PlasmaBallHandle private constructor(
-    private val brush: Brush,
-    private val shader: Any
+    private val brush: ShaderBrush,
+    private val shader: RuntimeShader
 ) {
     /** true, если шейдер упал при рисовании: тогда SplashScreen переключается на Canvas-вариант. */
     var failed by mutableStateOf(false)
@@ -175,38 +187,27 @@ class PlasmaBallHandle private constructor(
 
     fun draw(scope: DrawScope, t: Float, plasma: Float, pulse: Float, flame: Float, cx: Float, cy: Float,
              radius: Float, colA: Color, colB: Color, colC: Color) {
-        if (Build.VERSION.SDK_INT < 33 || failed) return
+        if (failed) return
         try {
-            drawApi33(scope, t, plasma, pulse, flame, cx, cy, radius, colA, colB, colC)
+            shader.setFloatUniform("iCR", cx, cy, radius)
+            shader.setFloatUniform("iP", t, pulse, plasma, flame)
+            shader.setFloatUniform("iColA", colA.red, colA.green, colA.blue)
+            shader.setFloatUniform("iColB", colB.red, colB.green, colB.blue)
+            shader.setFloatUniform("iColC", colC.red, colC.green, colC.blue)
+            // дальше 2,2 радиуса шейдер всё равно возвращает прозрачность: не гоняем GPU по остальному экрану
+            val reach = radius * CLIP_RADII
+            with(scope) {
+                clipRect(cx - reach, cy - reach, cx + reach, cy + reach) {
+                    drawRect(brush = brush)
+                }
+            }
         } catch (_: Throwable) {
             failed = true
         }
     }
 
-    @RequiresApi(33)
-    private fun drawApi33(scope: DrawScope, t: Float, plasma: Float, pulse: Float, flame: Float, cx: Float,
-                          cy: Float, radius: Float, colA: Color, colB: Color, colC: Color) {
-        val sh = shader as RuntimeShader
-        sh.setFloatUniform("iCenter", cx, cy)
-        sh.setFloatUniform("iRadius", radius)
-        sh.setFloatUniform("iTime", t)
-        sh.setFloatUniform("iPulse", pulse)
-        sh.setFloatUniform("iPlasma", plasma)
-        sh.setFloatUniform("iFlame", flame)
-        sh.setFloatUniform("iColA", colA.red, colA.green, colA.blue)
-        sh.setFloatUniform("iColB", colB.red, colB.green, colB.blue)
-        sh.setFloatUniform("iColC", colC.red, colC.green, colC.blue)
-        scope.drawRect(brush = brush)
-    }
-
     companion object {
-        fun createOrNull(): PlasmaBallHandle? {
-            if (Build.VERSION.SDK_INT < 33) return null
-            return build()
-        }
-
-        @RequiresApi(33)
-        private fun build(): PlasmaBallHandle? = try {
+        fun createOrNull(): PlasmaBallHandle? = try {
             val sh = RuntimeShader(AGSL)
             PlasmaBallHandle(ShaderBrush(sh), sh)
         } catch (_: Throwable) {

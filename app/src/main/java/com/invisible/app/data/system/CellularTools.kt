@@ -2,7 +2,6 @@ package com.invisible.app.data.system
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.os.Build
 import android.telephony.CellInfo
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
@@ -61,7 +60,7 @@ object CellularTools {
         val op = tm.networkOperatorName?.takeIf { it.isNotBlank() } ?: "—"
         val simReady = tm.simState == TelephonyManager.SIM_STATE_READY
         val typeCode = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) tm.dataNetworkType else tm.networkType
+            tm.dataNetworkType
         } catch (_: Exception) {
             TelephonyManager.NETWORK_TYPE_UNKNOWN
         }
@@ -95,15 +94,13 @@ object CellularTools {
                 valid(id.ci)?.let { cellId = it.toString(); cidNum = it.toLong() }
                 valid(id.tac)?.let { area = it.toString(); areaNum = it }
                 valid(id.pci)?.let { pci = it.toString() }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    mcc = id.mccString
-                    mnc = id.mncString
-                }
+                mcc = id.mccString
+                mnc = id.mncString
                 dbm = ss.dbm.takeIf { it != Int.MAX_VALUE && it < 0 }
                 level = ss.level
                 asu = ss.asuLevel
                 ta = ss.timingAdvance.takeIf { it != Int.MAX_VALUE && it >= 0 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && c is CellInfoNr) {
+            } else if (c is CellInfoNr) {
                 val id = c.cellIdentity as CellIdentityNr
                 val ss = c.cellSignalStrength as CellSignalStrengthNr
                 tech = "5G NR"
@@ -124,10 +121,8 @@ object CellularTools {
                 tech = "GSM"
                 valid(id.cid)?.let { cellId = it.toString(); cidNum = it.toLong() }
                 valid(id.lac)?.let { area = it.toString(); areaNum = it }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    mcc = id.mccString
-                    mnc = id.mncString
-                }
+                mcc = id.mccString
+                mnc = id.mncString
                 dbm = ss.dbm.takeIf { it != Int.MAX_VALUE && it < 0 }
                 level = ss.level
                 asu = ss.asuLevel
@@ -137,10 +132,8 @@ object CellularTools {
                 tech = "3G WCDMA"
                 valid(id.cid)?.let { cellId = it.toString(); cidNum = it.toLong() }
                 valid(id.lac)?.let { area = it.toString(); areaNum = it }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    mcc = id.mccString
-                    mnc = id.mncString
-                }
+                mcc = id.mccString
+                mnc = id.mncString
                 dbm = ss.dbm.takeIf { it != Int.MAX_VALUE && it < 0 }
                 level = ss.level
                 asu = ss.asuLevel

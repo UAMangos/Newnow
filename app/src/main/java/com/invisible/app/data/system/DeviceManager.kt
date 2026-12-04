@@ -27,12 +27,8 @@ object DeviceManager {
         val deviceName = if (userName.isNullOrBlank()) (friendly ?: code) else userName
 
         // Процессор
-        var soc = ""
-        var socMaker = ""
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            soc = Build.SOC_MODEL ?: ""
-            socMaker = Build.SOC_MANUFACTURER ?: ""
-        }
+        val soc = Build.SOC_MODEL ?: ""
+        val socMaker = Build.SOC_MANUFACTURER ?: ""
         val processor = run {
             val nice = DeviceNameMapper.friendlyChip(soc)
             when {

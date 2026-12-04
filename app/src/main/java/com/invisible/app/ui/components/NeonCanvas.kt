@@ -1,6 +1,5 @@
 package com.invisible.app.ui.components
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -56,7 +55,7 @@ fun NeonCanvas(
     draw: DrawScope.(Boolean) -> Unit
 ) {
     Box(modifier) {
-        if (withGlow && Build.VERSION.SDK_INT >= 31) {
+        if (withGlow) {
             Canvas(Modifier.matchParentSize().blur(blur, BlurredEdgeTreatment.Unbounded)) {
                 draw(this, true)
             }

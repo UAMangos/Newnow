@@ -94,8 +94,29 @@ class MainActivity : ComponentActivity() {
         keepAwake()
     }
 
+    /**
+     * Просит у системы максимальную частоту обновления при текущем разрешении экрана
+     * (Mi 11 Lite: 90 Гц, Galaxy S24: 120 Гц). Это подсказка: система может её снизить
+     * (режим экономии энергии, перегрев, «Стандартная» частота в настройках экрана).
+     */
+    private fun requestMaxRefreshRate() {
+        runCatching {
+            val d = display ?: return
+            val cur = d.mode
+            val best = d.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .maxOfOrNull { it.refreshRate } ?: return
+            val lp = window.attributes
+            if (lp.preferredRefreshRate != best) {
+                lp.preferredRefreshRate = best
+                window.attributes = lp
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        requestMaxRefreshRate()
         keepAwake()
         AppLifecycle.resumeCount++
     }

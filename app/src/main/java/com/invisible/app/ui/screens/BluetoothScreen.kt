@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -47,12 +46,11 @@ import kotlinx.coroutines.delay
 private data class BtDev(val name: String?, val address: String, val rssi: Int, val kind: String)
 
 private fun btPermissions(): List<String> {
-    val list = mutableListOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
-    if (Build.VERSION.SDK_INT >= 31) {
-        list.add("android.permission.BLUETOOTH_SCAN")
-        list.add("android.permission.BLUETOOTH_CONNECT")
-    }
-    return list
+    return listOf(
+        android.Manifest.permission.ACCESS_FINE_LOCATION,
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT"
+    )
 }
 
 @SuppressLint("MissingPermission")
