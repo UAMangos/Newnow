@@ -97,7 +97,8 @@ private fun ScreensaverPage(onBack: () -> Unit) {
         NeonCard(color = NeonCyan) {
             Screensavers.all.forEach { info ->
                 ScreensaverRow(info) {
-                    AudioEngine.click()
+                    // у «Разбитого экрана» звук удара играет сама заставка
+                    if (info.id != Screensavers.CRACK) AudioEngine.click()
                     ScreensaverLauncher.request.value = info.id
                 }
             }
@@ -155,7 +156,8 @@ private fun ScreensaverRow(info: ScreensaverInfo, onPlay: () -> Unit) {
         Switch(
             checked = enabled,
             onCheckedChange = { value ->
-                AudioEngine.click()
+                // у «Разбитого экрана» при включении звучит треск стекла, у остальных обычный щелчок
+                if (value && info.id == Screensavers.CRACK) AudioEngine.playCrackHit() else AudioEngine.click()
                 scope.launch { SettingsRepository.setScreensaverEnabled(context, info.id, value) }
             },
             colors = SwitchDefaults.colors(

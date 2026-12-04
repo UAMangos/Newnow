@@ -188,6 +188,7 @@ object AudioEngine {
                 cached("click") { genClick() }
                 cachedStereo("exit2", 0.50) { genExitGentle() }
                 cachedStereo("exitcrack1", 0.55) { genExitCrack() }
+                cachedStereo("crackhit1", 0.50) { genCrackHit() }
                 cached("back") { genBack() }
                 cachedStereo("sonar", 0.80 * WIDGET_GAIN) { genSonarStereo() }
                 cached("hoho") { genHoHo() }
@@ -219,6 +220,11 @@ object AudioEngine {
     /** Выход из приложения (неоновые кубики): нежный каскад мягких колокольчиков и затухающий аккорд (~5 с). */
     fun playExit() {
         playLazy(stereo = true) { cachedStereo("exit2", 0.50) { genExitGentle() } }
+    }
+
+    /** Только удар и хруст трещин (заставка «Разбитый экран», тумблер и ▶ в настройках): без аккорда, ~2.5 с. */
+    fun playCrackHit() {
+        playLazy(stereo = true) { cachedStereo("crackhit1", 0.50) { genCrackHit() } }
     }
 
     /** Выход из приложения (разбитый экран): тихий хруст стекла, трещины и нежный затухающий аккорд (~5 с). */
@@ -918,6 +924,42 @@ object AudioEngine {
      * пока растут трещины, редкие поздние потрескивания и нежный нисходящий аккорд, пока экран гаснет.
      * Шум ограничен полосой 320-1500 Гц и общим срезом 2.6 кГц: хруст есть, но нет колючего шипения.
      */
+    private fun genCrackHit(): Pair<DoubleArray, DoubleArray> {
+        val n = (2.6 * SR).toInt()
+        val l = DoubleArray(n)
+        val r = DoubleArray(n)
+        val rnd = Random(14)
+        placed(l, r, 0.0, 0.5, 0.18) { buf ->
+            for (i in buf.indices) {
+                val t = i.toDouble() / SR
+                val env = (1.0 - exp(-t * 400.0)) * exp(-14.0 * t)
+                buf[i] += 0.50 * env * sin(TWO_PI * 190.0 * t)
+            }
+        }
+        placed(l, r, 0.0, 0.8, 0.25) { buf ->
+            for (i in buf.indices) {
+                val t = i.toDouble() / SR
+                val env = (1.0 - exp(-t * 600.0)) * exp(-7.0 * t)
+                buf[i] += 0.10 * env * (sin(TWO_PI * 1318.5 * t) + 0.5 * sin(TWO_PI * 1760.0 * t * 1.003))
+            }
+        }
+        placed(l, r, 0.0, 0.12, 0.22) { buf -> addCrunch(buf, 0.0, 0.55, rnd) }
+        for (i in 0 until 12) {
+            val t = 0.03 + i * 0.05 + 0.02 * rnd.nextDouble()
+            val v = 0.40 - 0.017 * i
+            placed(l, r, t, 0.12, 0.15 + 0.45 * rnd.nextDouble()) { buf -> addCrunch(buf, 0.0, v, rnd) }
+        }
+        val late = doubleArrayOf(0.85, 1.20, 1.65, 2.10)
+        for (k in late.indices) {
+            placed(l, r, late[k], 0.12, 0.2 + 0.5 * rnd.nextDouble()) { buf -> addCrunch(buf, 0.0, 0.16 - 0.025 * k, rnd) }
+        }
+        val lr = reverb(l, 0.30, 1.0, 0.76)
+        val rr = reverb(r, 0.30, 1.2, 0.76)
+        finishSoft(lr, 160.0, 2600.0, 2, 0.50)
+        finishSoft(rr, 160.0, 2600.0, 2, 0.50)
+        return Pair(lr, rr)
+    }
+
     private fun genExitCrack(): Pair<DoubleArray, DoubleArray> {
         val n = (5.0 * SR).toInt()
         val l = DoubleArray(n)

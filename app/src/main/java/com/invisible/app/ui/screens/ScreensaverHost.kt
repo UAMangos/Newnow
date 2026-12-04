@@ -27,11 +27,17 @@ fun isFullScreenSaver(id: String): Boolean = id == Screensavers.PLASMA
 /** Заставка-эффект поверх текущего экрана. Идёт, пока пользователь не коснётся экрана. */
 @Composable
 fun EffectScreensaver(id: String, onExit: () -> Unit) {
-    // музыка продолжает играть (повторный запуск безвреден)
-    LaunchedEffect(id) { AudioEngine.playHomeMusic() }
-    // если заставку запустили не с главного экрана (например, из настроек), музыку за ней надо выключить
+    // у «Разбитого экрана» музыки нет: только звук удара. У остальных музыка продолжает играть
+    LaunchedEffect(id) {
+        if (id == Screensavers.CRACK) AudioEngine.stopHomeMusic() else AudioEngine.playHomeMusic()
+    }
+    // если заставку запустили не с главного экрана (например, из настроек), музыку за ней надо выключить;
+    // на главном экране после «Разбитого экрана» музыка возвращается
     DisposableEffect(id) {
-        onDispose { if (!IdleClock.onHome) AudioEngine.stopHomeMusic() }
+        onDispose {
+            if (!IdleClock.onHome) AudioEngine.stopHomeMusic()
+            else if (id == Screensavers.CRACK) AudioEngine.playHomeMusic()
+        }
     }
     Box(Modifier.fillMaxSize()) {
         when (id) {

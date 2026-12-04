@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -40,6 +41,9 @@ private const val CRACK_HITS = 1
 /** Момент удара, секунды от начала эффекта. */
 private val CRACK_HIT_SEC = floatArrayOf(0f)
 
+/** В режиме заставки трещины растут до этой секунды, затем экран остаётся треснутым и мерцает. */
+private const val CRACK_HOLD_SEC = 8.0f
+
 /**
  * Эффект «Разбитый экран»: один удар у кнопки «ВЫХОД». От него расходятся трещины (лучи, кольца,
  * ответвления, стеклянные грани). Затем экран «умирает»: темнеет, появляются новые ответвления,
@@ -53,16 +57,18 @@ fun ExitOverlayCrack(
     durationMs: Int = CRACK_TOTAL_MS
 ) {
     val progress = remember { Animatable(0f) }
+    // часы для мерцания треснутого экрана (только в режиме заставки)
+    val clock = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        if (!loop) AudioEngine.playExitCrack()
         if (loop) {
-            // режим заставки: эффект повторяется, пока пользователь не коснётся экрана
+            // режим заставки: один удар со звуком, трещины растут, дальше тишина и мерцание, пока не коснутся экрана
+            AudioEngine.playCrackHit()
+            progress.animateTo(CRACK_HOLD_SEC / (CRACK_TOTAL_MS / 1000f), tween((CRACK_HOLD_SEC * 1000f).toInt(), easing = LinearEasing))
             while (true) {
-                progress.snapTo(0f)
-                progress.animateTo(1f, tween(CRACK_TOTAL_MS, easing = LinearEasing))
-                kotlinx.coroutines.delay(600)
+                androidx.compose.runtime.withFrameMillis { clock.floatValue = it / 1000f }
             }
         } else {
+            AudioEngine.playExitCrack()
             // внутреннее время эффекта остаётся «десятисекундным», но проигрывается за durationMs
             progress.animateTo(1f, tween(durationMs, easing = LinearEasing))
             kotlinx.coroutines.delay(200)
@@ -74,7 +80,8 @@ fun ExitOverlayCrack(
             .fillMaxSize()
             .pointerInput(Unit) { detectTapGestures(onTap = { onTap?.invoke() }) }
     ) {
-        drawCrack(progress.value * CRACK_TOTAL_MS / 1000f)
+        if (loop) drawCrack(progress.value * CRACK_TOTAL_MS / 1000f, clock.floatValue, progress.value >= CRACK_HOLD_SEC / (CRACK_TOTAL_MS / 1000f) - 0.001f)
+        else drawCrack(progress.value * CRACK_TOTAL_MS / 1000f, 0f, false)
     }
 }
 
@@ -252,7 +259,42 @@ private fun DrawScope.drawHit(hit: Int, lt: Float) {
     }
 }
 
-private fun DrawScope.drawCrack(sec: Float) {
+/**
+ * Мерцание треснутого экрана: редкие короткие провалы яркости, блики, пробегающие по трещинам, и
+ * слабые цветные помехи. Всё зависит только от времени [f], без звука.
+ */
+private fun DrawScope.drawFlicker(f: Float) {
+    val u = 1.dp.toPx()
+    val tick = (f * 8f).toInt()
+    // провал яркости, как у умирающей подсветки
+    val dip = exitHash01(tick, 61)
+    if (dip > 0.72f) drawRect(Color.Black.withA(0.10f + 0.18f * (dip - 0.72f) / 0.28f))
+    // блик бежит по одной-двум трещинам
+    val o = hitPoint(0)
+    val maxR = hitMaxR(0, o)
+    val sub = (f * 24f).toInt()
+    if (exitHash01(sub, 62) > 0.55f) {
+        for (q in 0 until 2) {
+            val i = (exitHash01(sub * 3 + q, 63) * CRACK_RAYS).toInt().coerceIn(0, CRACK_RAYS - 1)
+            val k0 = 1 + (exitHash01(sub * 3 + q, 64) * 4).toInt()
+            val a = crackPt(o, maxR, 0, i, k0)
+            val b = crackPt(o, maxR, 0, i, min(k0 + 3, CRACK_LEVELS))
+            drawLine(Color.White.withA(0.55f), a, b, 1.6f * u, StrokeCap.Round)
+            drawLine(NeonCyan.withA(0.25f), a, b, 4.5f * u, StrokeCap.Round)
+        }
+    }
+    // редкая цветная помеха-полоса
+    val g = (f * 6f).toInt()
+    if (exitHash01(g, 65) > 0.80f) {
+        val y = size.height * exitHash01(g, 66)
+        val bh = (2f + 8f * exitHash01(g, 67)) * u
+        val dx = (exitHash01(g, 68) - 0.5f) * 30f * u
+        val col = if (exitHash01(g, 69) < 0.5f) NeonCyan.withA(0.22f) else NeonMagenta.withA(0.22f)
+        drawRect(col, Offset(dx, y), Size(size.width, bh))
+    }
+}
+
+private fun DrawScope.drawCrack(sec: Float, flick: Float = 0f, flickering: Boolean = false) {
     val w = size.width
     val h = size.height
     val u = 1.dp.toPx()
@@ -274,7 +316,7 @@ private fun DrawScope.drawCrack(sec: Float) {
     if (sec > 1.8f) {
         val n = min(8, ((sec - 1.8f) / 0.8f).toInt() + 1)
         val stripeCols = listOf(NeonMagenta, NeonCyan, Color(0xFF00FF66), Color.White)
-        val tick = (sec * 14f).toInt()
+        val tick = ((sec + flick) * 14f).toInt()
         for (s in 0 until n) {
             val x = w * exitHash01(s, 41)
             val sw = (1.5f + 3.5f * exitHash01(s, 42)) * u
@@ -287,7 +329,7 @@ private fun DrawScope.drawCrack(sec: Float) {
 
     // 4. цветные помехи-полосы
     if (sec > 2.0f && sec < 9.0f) {
-        val gt = (sec * 9f).toInt()
+        val gt = ((sec + flick) * 9f).toInt()
         val thr = 0.86f - 0.07f * hitsSoFar
         if (exitHash01(gt, 51) > thr) {
             for (q in 0 until 3) {
@@ -299,6 +341,9 @@ private fun DrawScope.drawCrack(sec: Float) {
             }
         }
     }
+
+    // мерцание после того, как трещины выросли (только заставка)
+    if (flickering) drawFlicker(flick)
 
     // 5. в конце экран мигает и гаснет в чёрный
     if (sec > 8.9f) {
