@@ -164,7 +164,7 @@ object AudioEngine {
     private fun pcmLan1() = cachedStereo("lan1", 0.50 * WIDGET_GAIN) { genLanScan1() }
     private fun pcmLan2() = cachedStereo("lan2", 0.52 * WIDGET_GAIN) { genLanScan2() }
     private fun pcmGps1() = cachedStereo("gpsx1", 0.55 * WIDGET_GAIN) { genGpsExchange1() }
-    private fun pcmGps2() = cachedStereo("gpsx6", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
+    private fun pcmGps2() = cachedStereo("gpsx7", 0.58 * WIDGET_GAIN) { genGpsExchange2() }
     private fun pcmGps10() = cachedStereo("gpsx10", 0.58 * WIDGET_GAIN) { genGpsScan10() }
     private fun pcmSotaRx() = cached("sotarx", 0.42 * WIDGET_GAIN) { genSotaReceive() }
     private fun pcmWeather(kind: String) = cached("weather_$kind", 0.24 * WEATHER_GAIN) { genWeather(kind) }
@@ -1612,35 +1612,40 @@ object AudioEngine {
         for (k in ping.indices) {
             placedPluck(l, r, 0.15 + 0.30 * k, 0.30 + 0.25 * k, ping[k], 1.6, 0.10, 2.6, 0.06)
         }
-        // 0.7–1.4 с: люк на верху станции открывается — низкий воздушный подъём и мягкий «щелчок» замка
-        placedGlide(l, r, 0.70, 0.80, 110.00, 330.00, 0.9, 0.09, 0.35, 0.50)
-        placedPluck(l, r, 1.30, 0.80, 392.00, 0.7, 0.08, 4.0, 0.03)
-        // 1.4–3.1 с: два помощника вылетают вверх через люк по очереди (1.4 и 1.8 с)
-        val outAt = doubleArrayOf(1.40, 1.80)
+        // 0.5–3.0 с: станция прилетает справа — нарастающий «пролёт» и плавное торможение (тон падает и затихает)
+        placedGlide(l, r, 0.50, 0.95, 880.00, 196.00, 2.5, 0.10, 0.60, 1.40)
+        placedGlide(l, r, 0.90, 0.88, 440.00, 130.81, 2.3, 0.07, 0.60, 1.40)
+        placedVelvet(l, r, 2.90, 0.80, 146.83, 1.4, 0.10, 0.10, 0.80)
+        // 3.0–3.6 с: люк на верху станции открывается — низкий воздушный подъём и мягкий «щелчок» замка
+        placedGlide(l, r, 3.00, 0.80, 110.00, 330.00, 0.9, 0.09, 0.35, 0.50)
+        placedPluck(l, r, 3.55, 0.80, 392.00, 0.7, 0.08, 4.0, 0.03)
+        // 3.7–5.4 с: два помощника вылетают вверх через люк по очереди (3.7 и 4.1 с)
+        val outAt = doubleArrayOf(3.70, 4.10)
         val outF = doubleArrayOf(246.94, 293.66)
         for (k in outAt.indices) {
             placedGlide(l, r, outAt[k], satPan[k + 1], outF[k], outF[k] * 2.0, 1.3, 0.14, 0.30, 0.80)
             placedVelvet(l, r, outAt[k] + 1.1, satPan[k + 1], outF[k] * 2.0, 1.3, 0.07, 0.10, 0.80)
         }
-        // 3.0–3.6 с: люк закрывается — мягкий нисходящий тон
-        placedGlide(l, r, 3.00, 0.80, 330.00, 110.00, 0.7, 0.07, 0.20, 0.50)
-        // 1.9–4.5 с: три спутника расходятся по позициям — тона раскрываются по панораме
+        // 4.9–5.5 с: люк закрывается — мягкий нисходящий тон
+        placedGlide(l, r, 4.90, 0.80, 330.00, 110.00, 0.7, 0.07, 0.20, 0.50)
+        // главный занимает позицию слева (1.9 с), помощники расходятся после вылета (4.0 и 4.45 с)
         val settleF = doubleArrayOf(392.00, 293.66, 349.23)
+        val settleAt = doubleArrayOf(1.90, 4.00, 4.45)
         for (k in settleF.indices) {
-            placedGlide(l, r, 1.90 + 0.45 * k, satPan[k], settleF[k] * 0.75, settleF[k], 1.6, 0.09, 0.50, 0.90)
+            placedGlide(l, r, settleAt[k], satPan[k], settleF[k] * 0.75, settleF[k], 1.6, 0.09, 0.50, 0.90)
         }
-        // 4.2–7.2 с: позиции заняты — общий мягкий аккорд
+        // 5.6–8.4 с: позиции заняты — общий мягкий аккорд
         val gath = doubleArrayOf(196.00, 293.66, 392.00, 587.33)
         for (k in satPan.indices) {
-            placedVelvet(l, r, 4.20 + 0.05 * k, satPan[k], gath[k], 2.4, 0.08, 0.20, 1.40)
+            placedVelvet(l, r, 5.60 + 0.05 * k, satPan[k], gath[k], 2.4, 0.08, 0.20, 1.40)
         }
         for (k in gath.indices) {
-            placedVelvet(l, r, 6.40 + 0.04 * k, 0.5, gath[k], 1.9, 0.10, 0.18, 1.20)
+            placedVelvet(l, r, 7.00 + 0.04 * k, 0.5, gath[k], 1.9, 0.10, 0.18, 1.20)
         }
-        // 7.2–10 с: тройка на связи — тона расходятся по панораме
+        // 7.6–10 с: тройка на связи — тона расходятся по панораме
         val spread = doubleArrayOf(440.00, 587.33, 739.99)
         for (k in spread.indices) {
-            placedGlide(l, r, 7.20 + 0.15 * k, satPan[k], spread[k] * 0.5, spread[k], 2.4, 0.08, 0.60, 1.20)
+            placedGlide(l, r, 7.60 + 0.15 * k, satPan[k], spread[k] * 0.5, spread[k], 2.2, 0.08, 0.60, 1.20)
         }
         // 9.6–11.25 с: рождение кругов — по восходящему глиссандо на каждый из четырёх
         val capF = doubleArrayOf(293.66, 369.99, 440.00, 554.37)
@@ -1685,28 +1690,30 @@ object AudioEngine {
         for (k in warm.indices) {
             placedVelvet(l, r, 20.30 + 0.05 * k, 0.5, warm[k], 1.8, 0.11, 0.12, 1.00)
         }
-        // 21.6–22.6 с: помощники отходят от точек зависания — спокойный каскад к станции (вправо по панораме)
+        // 20.4–21.0 с: помощники отходят от точек зависания — спокойный каскад к станции (вправо по панораме)
         val down = doubleArrayOf(880.00, 739.99)
         for (k in down.indices) {
-            placedVelvet(l, r, 21.60 + 0.32 * k, 0.45 + 0.20 * k, down[k], 1.1, 0.08, 0.03, 0.60)
+            placedVelvet(l, r, 20.40 + 0.25 * k, 0.45 + 0.20 * k, down[k], 1.1, 0.08, 0.03, 0.60)
         }
-        // 22.3–23.0 с: люк открывается для возвращения
-        placedGlide(l, r, 22.30, 0.80, 110.00, 330.00, 0.9, 0.08, 0.35, 0.50)
-        // 22.6–24.3 с: помощники возвращаются в станцию через люк по очереди (22.6 и 22.95 с), на каждом заходе — нисходящий свист
-        val backAt = doubleArrayOf(22.60, 22.95)
+        // 20.6–21.2 с: люк открывается для возвращения
+        placedGlide(l, r, 20.60, 0.80, 110.00, 330.00, 0.9, 0.08, 0.35, 0.50)
+        // 20.9–22.5 с: помощники возвращаются в станцию через люк по очереди (20.9 и 21.2 с), на каждом заходе — нисходящий свист
+        val backAt = doubleArrayOf(20.90, 21.20)
         val backPan = doubleArrayOf(0.62, 0.78)
         val backF = doubleArrayOf(740.00, 660.00)
         for (k in backAt.indices) {
             placedGlide(l, r, backAt[k], backPan[k], backF[k], backF[k] * 0.45, 1.2, 0.07, 0.20, 0.80)
         }
-        // 23.6–25 с: финальный аккорд и глиссандо-«выдох»: помощники дома, главный остаётся на орбите
+        // 23.6–25 с: финальный аккорд: станция улетела, главный остаётся на орбите
         val fin = doubleArrayOf(293.66, 440.00, 587.33, 739.99)
         for (k in fin.indices) {
             placedVelvet(l, r, 23.60 + 0.04 * k, 0.5, fin[k], 1.35, 0.14 / (1.0 + 0.12 * k), 0.10, 0.85)
         }
-        placedGlide(l, r, 23.70, 0.80, 392.00, 246.94, 1.25, 0.12, 0.40, 0.80)
-        // 23.9 и 24.25 с: мягкие «щелчки» — помощники вошли в станцию; 24.4–24.95 с люк закрывается
-        val dockAt = doubleArrayOf(23.90, 24.25)
+        // 22.6–23.1 с: люк закрывается; 23.2–24.9 с станция улетает вправо — нарастающий «пролёт» с затуханием
+        placedGlide(l, r, 22.60, 0.80, 330.00, 110.00, 0.7, 0.07, 0.20, 0.50)
+        placedGlide(l, r, 23.20, 0.80, 196.00, 880.00, 1.7, 0.11, 0.50, 1.10)
+        // 22.2 и 22.5 с: мягкие «щелчки» — помощники вошли в станцию
+        val dockAt = doubleArrayOf(22.20, 22.50)
         val dockF = doubleArrayOf(293.66, 220.00)
         for (k in dockAt.indices) {
             placedPluck(l, r, dockAt[k], backPan[k], dockF[k], 0.50, 0.08, 4.0, 0.03)

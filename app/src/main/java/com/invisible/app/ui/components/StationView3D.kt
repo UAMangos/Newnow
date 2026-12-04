@@ -75,14 +75,16 @@ object StationLayout {
  * вокруг вертикальной оси (среднее в обратную сторону), маячок на мачте зелёный, пока спутник на базе,
  * и красный мигающий, пока он вылетел.
  *
- * [clock] — секунды (общие часы экрана), [beacon] — 0 спутник на базе, 1 вылетел, [alpha] — прозрачность вида.
+ * [clock] — секунды (общие часы экрана), [beacon] — 0 спутник на базе, 1 вылетел, [alpha] — прозрачность вида,
+ * [slide] — сдвиг станции вправо в ширинах экрана: 0 — на месте, 1 — за правым краем (станция прилетает и улетает).
  */
 @Composable
 fun StationView3D(
     clock: () -> Float,
     beacon: () -> Float,
     alpha: () -> Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    slide: () -> Float = { 0f }
 ) {
     BoxWithConstraints(modifier = modifier) {
         val viewW = maxWidth * StationLayout.VIEW_W_FRAC
@@ -109,7 +111,11 @@ fun StationView3D(
                 .wrapContentSize(align = Alignment.TopStart, unbounded = true)
                 .offset(x = maxWidth * (StationLayout.AXIS_X_FRAC - StationLayout.VIEW_W_FRAC / 2f))
                 .size(viewW, viewH)
-                .graphicsLayer { this.alpha = alpha().coerceIn(0f, 1f) },
+                .graphicsLayer {
+                    this.alpha = alpha().coerceIn(0f, 1f)
+                    // size.width — ширина вида; ширина экрана = она / VIEW_W_FRAC
+                    this.translationX = slide() * (size.width / StationLayout.VIEW_W_FRAC)
+                },
             engine = engine,
             modelLoader = modelLoader,
             environmentLoader = environmentLoader,

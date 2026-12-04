@@ -828,6 +828,7 @@ private fun SatelliteEarthView(
             clock = { clock.floatValue },
             beacon = { gpsHelpersOut(showT.floatValue) },
             alpha = { stationK.floatValue * (1f - gpsSmooth(zoomT() * 2.5f)) },
+            slide = { gpsStationSlide(if (linkMode == 2) showT.floatValue else -1f) * GPS_SLIDE_W },
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -1011,14 +1012,14 @@ private const val GPS_GATE_ABOVE = 0.05f
 private const val GPS_SLOT_SCALE = 0.42f
 private const val GPS_HELPER_SCALE = 0.82f
 
-/** Вылет помощников: первый стартует в OUT_T0 с, следующие через OUT_GAP с; один перелёт длится FLY_S с. */
-private const val GPS_OUT_T0 = 1.4f
+/** Вылет помощников (станция прилетает к 3.0 с): первый стартует в OUT_T0 с, следующие через OUT_GAP с; один перелёт длится FLY_S с. */
+private const val GPS_OUT_T0 = 3.7f
 private const val GPS_OUT_GAP = 0.4f
 private const val GPS_FLY_S = 1.3f
 
 /** Возвращение: первым стартует последний вылетевший, начало BACK_T0 с, затем через BACK_GAP с; к 25 с все дома. */
-private const val GPS_BACK_T0 = 22.6f
-private const val GPS_BACK_GAP = 0.35f
+private const val GPS_BACK_T0 = 20.9f
+private const val GPS_BACK_GAP = 0.30f
 
 /** Доля пути на вертикальный подъём из люка строго вверх; остальное — полёт дугой к орбите. */
 private const val GPS_CLIMB_SHARE = 0.40f
@@ -1044,11 +1045,26 @@ private fun gpsHelpersOut(t: Float): Float {
     return m
 }
 
+/** На сколько ширин экрана станция уезжает вправо, когда её нет в кадре. */
+private const val GPS_SLIDE_W = 1.0f
+
+/**
+ * Положение станции в шоу: 1 — за правым краем экрана, 0 — на своём месте. Прилетает за 0.5–3.0 с (замедляясь),
+ * в конце (23.2–24.9 с, после закрытия люка) улетает обратно за правый край. Вне шоу станции в кадре нет.
+ */
+private fun gpsStationSlide(t: Float): Float {
+    if (t < 0f) return 1f
+    val x = ((t - 0.5f) / 2.5f).coerceIn(0f, 1f)
+    val inK = 1f - (1f - x) * (1f - x) * (1f - x)
+    val outK = gpsSmooth((t - 23.2f) / 1.7f)
+    return ((1f - inK) + outK).coerceIn(0f, 1f)
+}
+
 /** Насколько открыт люк на верху станции: открывается к первому вылету и к первому возвращению. */
 private fun gpsHatchOpen(t: Float): Float {
     if (t < 0f) return 0f
-    val a = gpsSmooth((t - 0.7f) / 0.7f) * (1f - gpsSmooth((t - 3.0f) / 0.6f))
-    val b = gpsSmooth((t - 22.3f) / 0.7f) * (1f - gpsSmooth((t - 24.4f) / 0.55f))
+    val a = gpsSmooth((t - 3.0f) / 0.6f) * (1f - gpsSmooth((t - 4.9f) / 0.6f))
+    val b = gpsSmooth((t - 20.6f) / 0.6f) * (1f - gpsSmooth((t - 22.6f) / 0.5f))
     return max(a, b)
 }
 
@@ -1855,7 +1871,7 @@ private fun DrawScope.drawSpace(
     val nSat = if (helperK > 0.02f) 3 else 1
 
     // люк: над мачтой по оси станции; из него помощники выходят строго вверх
-    val axisX = w * StationLayout.AXIS_X_FRAC
+    val axisX = w * (StationLayout.AXIS_X_FRAC + gpsStationSlide(showT) * GPS_SLIDE_W)
     val gateY = StationLayout.screenY(StationLayout.BEACON_MODEL_Y + GPS_GATE_ABOVE, h)
     val topV = GpsV3((axisX - c0.x) / r0, (gateY - c0.y) / r0, 0.3f)
     // люк на верху станции: открывается, чтобы выпустить помощников, и снова, чтобы принять их
@@ -1866,7 +1882,7 @@ private fun DrawScope.drawSpace(
     if (stationK > 0.01f) {
         val stA = stationK * (1f - gpsSmooth(zoomT * 2.5f))
         if (GPS_STATION_3D) {
-            drawGpsStationGlow(w, h, clock, stA, hatchOpen, helpersOut)
+            drawGpsStationGlow(w, h, clock, stA, hatchOpen, helpersOut, axisX)
         } else {
             drawGpsStation(w, h, clock, stA, hatchOpen, helpersOut)
         }
@@ -1908,8 +1924,8 @@ private fun DrawScope.drawSpace(
     val szS = main.sz
     val emit = main.emit
 
-    // сигнал главного спутника на станцию: станция проявляется, потом открывается люк
-    val callA = if (showT >= 0f && stationK > 0.01f) stationK * (1f - gpsSmooth((showT - 0.4f) / 1.0f)) * satK else 0f
+    // сигнал главного спутника: он зовёт станцию, и она прилетает справа (0.5–3.0 с), потом открывается люк
+    val callA = if (showT >= 0f && stationK > 0.01f) stationK * gpsSmooth(showT / 0.4f) * (1f - gpsSmooth((showT - 2.5f) / 0.7f)) * satK else 0f
     if (callA > 0.02f) {
         drawHelixBeam(emit, gateP, clock, 5f * u, GPS_CYAN, GPS_VIOLET, 0.8f * callA)
         drawWaveRings(spP, clock, szS * 0.9f, szS * 3.6f, GPS_CYAN, 3, 0.6f * callA, 1.2f)
@@ -2169,15 +2185,6 @@ private fun DrawScope.drawSpace(
 
 // ---------------------------------------------------------------- станция
 
-/** Вход на станцию (шлюз над мачтой). Станция стоит справа, ось строго вертикальная. */
-private fun gpsStationDock(w: Float, h: Float, clock: Float): Offset =
-    if (GPS_STATION_3D) {
-        // 3D-станция: шлюз над мачтой, через него спутники входят и вылетают (раскладка станции в StationLayout)
-        Offset(w * StationLayout.AXIS_X_FRAC, StationLayout.screenY(StationLayout.BEACON_MODEL_Y + GPS_GATE_ABOVE, h))
-    } else {
-        Offset(w * 0.85f, h * 0.575f + h * 0.004f * sin(clock * 0.6f))
-    }
-
 /** true — станция рисуется как 3D-модель (Sceneview, StationView3D); false — прежний рисунок на Canvas. */
 private const val GPS_STATION_3D = true
 
@@ -2220,10 +2227,10 @@ private fun DrawScope.drawGpsHatch(c: Offset, w: Float, open: Float, alpha: Floa
  * Свечение, которое остаётся на Canvas при 3D-станции: огонь причала под станцией (туда садится спутник)
  * и ореол маячка на мачте. Сама станция рисуется отдельно, в StationView3D.
  */
-private fun DrawScope.drawGpsStationGlow(w: Float, h: Float, clock: Float, alpha: Float, dockGlow: Float, beacon: Float) {
+private fun DrawScope.drawGpsStationGlow(w: Float, h: Float, clock: Float, alpha: Float, dockGlow: Float, beacon: Float, axisX: Float) {
     if (alpha < 0.02f || w < 50f) return
     val blue = Color(0xFF38C8FF)
-    val dock = gpsStationDock(w, h, clock)
+    val dock = Offset(axisX, StationLayout.screenY(StationLayout.BEACON_MODEL_Y + GPS_GATE_ABOVE, h))
     val gl = 0.10f + 0.90f * dockGlow
     val dr = w * (0.025f + 0.070f * dockGlow)
     drawCircle(
@@ -2234,14 +2241,14 @@ private fun DrawScope.drawGpsStationGlow(w: Float, h: Float, clock: Float, alpha
         radius = dr, center = dock
     )
     // ореол маячка: зелёный и ровно дышит, пока спутник на базе; красный и часто мигает, пока он вылетел
-    val tip = Offset(w * StationLayout.AXIS_X_FRAC, StationLayout.screenY(StationLayout.BEACON_MODEL_Y, h))
+    val tip = Offset(axisX, StationLayout.screenY(StationLayout.BEACON_MODEL_Y, h))
     val bc = colorLerp(GPS_GREEN, Color(0xFFFF2B3A), beacon)
     val greenP = 0.55f + 0.45f * sin(clock * 1.6f)
     val redP = if (sin(clock * 7f) > 0f) 1f else 0.12f
     val bp = greenP * (1f - beacon) + redP * beacon
     drawCircle(bc.ga(0.40f * bp * alpha), 0.040f * w, tip)
     drawCircle(bc.ga(0.90f * bp * alpha), 0.012f * w, tip)
-    drawGpsStationNeon(w, h, clock, alpha, beacon, bc, bp)
+    drawGpsStationNeon(w, h, clock, alpha, beacon, bc, bp, axisX)
 }
 
 // ---------------------------------------------------------------- неоновые кольца и огни станции
@@ -2297,8 +2304,7 @@ private fun DrawScope.drawStationLamp(p: Offset, col: Color, power: Float, w: Fl
  * огни: верхний (маячок) и нижний мигают одинаково и одним цветом (зелёный дышит, красный мигает), боковые
  * (по краям колец) оранжевые: пока спутники вылетели, мигают в противофазе с красными.
  */
-private fun DrawScope.drawGpsStationNeon(w: Float, h: Float, clock: Float, alpha: Float, beacon: Float, bc: Color, bp: Float) {
-    val axisX = w * StationLayout.AXIS_X_FRAC
+private fun DrawScope.drawGpsStationNeon(w: Float, h: Float, clock: Float, alpha: Float, beacon: Float, bc: Color, bp: Float, axisX: Float) {
     val ppu = h * StationLayout.VIEW_H_FRAC * 0.5f /
         (GPS_STATION_CAM_DIST * kotlin.math.tan(StationLayout.FOV_DEG * 0.5 * PI / 180.0).toFloat())
     val ryK = sin(StationLayout.PITCH_DEG * GPS_DEG)
