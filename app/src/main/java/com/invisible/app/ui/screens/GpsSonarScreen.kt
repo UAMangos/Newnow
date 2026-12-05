@@ -1039,12 +1039,12 @@ private val GPS_SAT_PHASE = floatArrayOf(0f, 0.33f, 0.66f)
  * Индекс 0 здесь — главный для сценария 2; в сценарии 1 он зависает справа (GPS_HOVER, см. [gpsHoverOf]).
  */
 private val GPS_HOVERS = arrayOf(
-    GpsV3(-0.98f, -1.10f, 0.55f), GpsV3(-0.12f, -1.50f, 0.40f), GpsV3(0.66f, -1.30f, 0.50f)
+    GpsV3(-0.93f, -1.95f, 0.55f), GpsV3(0.02f, -1.38f, 0.40f), GpsV3(1.28f, -0.98f, 0.50f)
 )
 
 /** То же, но выше (чтобы не заходить на диск Земли). */
 private val GPS_HOVERS_ABOVE = arrayOf(
-    GpsV3(-0.85f, -1.55f, 0.50f), GpsV3(0.00f, -1.78f, 0.40f), GpsV3(0.78f, -1.58f, 0.45f)
+    GpsV3(-0.93f, -2.10f, 0.50f), GpsV3(0.02f, -1.55f, 0.40f), GpsV3(1.28f, -1.12f, 0.45f)
 )
 
 /** Точка зависания спутника [i]: главный в сценарии 1 справа сверху, по мере появления станции уходит влево. */
@@ -1065,7 +1065,10 @@ private const val GPS_GATE_ABOVE = -0.22f
 
 /** Масштаб помощника внутри станции и коэффициент его размера относительно главного. */
 private const val GPS_SLOT_SCALE = 0.42f
-private const val GPS_HELPER_SCALE = 0.82f
+private const val GPS_HELPER_SCALE = 1.0f
+
+/** Во сценарии со станцией главный спутник заметно крупнее двух зондов (во сколько раз; плавно нарастает с появлением станции). */
+private const val GPS_MAIN_SCALE = 2.1f
 
 /** Вылет помощников (станция прилетает к 3.0 с): первый стартует в OUT_T0 с, следующие через OUT_GAP с; один перелёт длится FLY_S с. */
 private const val GPS_OUT_T0 = 6.27f
@@ -2481,7 +2484,7 @@ private fun DrawScope.drawSpace(
         val kI = if (i == 0) 1f else helperK
         val visI = if (i == 0) 1f else helperK * gpsSmooth((fi - 0.7f) / 0.3f)
         val pI = screen(pos)
-        val szI = r0 * GPS_SAT_SZ * scI * satK * kI * emK
+        val szI = r0 * GPS_SAT_SZ * scI * satK * kI * emK * (if (i == 0) 1f + (GPS_MAIN_SCALE - 1f) * helperK else 1f)
         val vlI = max(gpsLen(pos), 0.001f)
         val eDir = GpsV3(-pos.x / vlI, -pos.y / vlI, -pos.z / vlI)
         val rigI = GpsRig(pI, szI, sat.yaw + wake + i * 1.7f, sat.pitch, sat.roll, eDir)

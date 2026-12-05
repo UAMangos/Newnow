@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import com.google.android.filament.Camera
+import dev.romainguy.kotlin.math.Float3
 import io.github.sceneview.SceneView
 import io.github.sceneview.SurfaceType
 import io.github.sceneview.math.Position
@@ -34,16 +35,16 @@ import kotlin.math.tan
  */
 object StationLayout {
     /** Высота вида в долях высоты экрана (вид прижат к верху). Это главный «размер» станции. */
-    const val VIEW_H_FRAC = 0.30f
+    const val VIEW_H_FRAC = 0.23f
     /** Ширина вида в долях ширины экрана. */
     const val VIEW_W_FRAC = 1.30f
     /** Где стоит ось станции по горизонтали, доли ширины экрана. */
-    const val AXIS_X_FRAC = 0.75f
+    const val AXIS_X_FRAC = 0.76f
 
     const val FOV_DEG = 45.0
-    const val PITCH_DEG = 14f
+    const val PITCH_DEG = 20f
     private const val DIST = 3.8f
-    private const val TARGET_Y = -0.25f
+    private const val TARGET_Y = -0.12f
 
     /** Высота (в единицах модели) точки причала под станцией, куда садится спутник. */
     const val DOCK_MODEL_Y = -1.80f
@@ -148,7 +149,7 @@ fun StationView3D(
             val t = clock()
             val b = beacon()
 
-            // корпус: тёмно-титановый ярусный диск с иллюминаторами, шпиль и нижний стержень (без батарей и тарелки)
+            // корпус: тёмно-титановый ярусный диск с иллюминаторами, шпиль и нижний стержень (без батарей и тарелки; лучей станция не выпускает)
             body?.let { ModelNode(modelInstance = it, autoAnimate = false) }
 
             // кольца: вращение вокруг вертикальной оси, среднее — в другую сторону
@@ -156,10 +157,27 @@ fun StationView3D(
             ring2?.let { ModelNode(modelInstance = it, autoAnimate = false, rotation = Rotation(y = (-t * 16f) % 360f)) }
             ring3?.let { ModelNode(modelInstance = it, autoAnimate = false, rotation = Rotation(y = (t * 32f) % 360f)) }
 
-            // маячки пульсируют всегда: зелёный сверху (ровно), красный снизу (чаще, пока помощники вылетели)
-            beaconG?.let { ModelNode(modelInstance = it, autoAnimate = false, isVisible = sin(t * 2.4f) > -0.35f) }
+            // маячки светят всегда и плавно пульсируют размером: зелёный сверху (ровно), красный на нижнем стержне
+            // (чаще, пока помощники вылетели). Геометрия маячков смещена в ноль, поэтому позиция задаётся узлом.
+            val gp = 0.5f + 0.5f * sin(t * 2.4f)
+            val gs = 0.80f + 0.55f * gp
+            beaconG?.let {
+                ModelNode(
+                    modelInstance = it,
+                    autoAnimate = false,
+                    position = Position(0f, StationLayout.BEACON_MODEL_Y, 0f),
+                    scale = Float3(gs, gs, gs)
+                )
+            }
+            val rp = 0.5f + 0.5f * sin(t * (if (b >= 0.5f) 7f else 3.0f) + 1f)
+            val rs = 0.70f + 0.65f * rp
             beaconR?.let {
-                ModelNode(modelInstance = it, autoAnimate = false, isVisible = sin(t * (if (b >= 0.5f) 7f else 3.0f) + 1f) > -0.2f)
+                ModelNode(
+                    modelInstance = it,
+                    autoAnimate = false,
+                    position = Position(0f, StationLayout.RED_BEACON_MODEL_Y, 0f),
+                    scale = Float3(rs, rs, rs)
+                )
             }
         }
     }
