@@ -8,7 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.SideEffect
 import com.google.android.filament.Camera
+import com.google.android.filament.View
 import dev.romainguy.kotlin.math.Float3
 import io.github.sceneview.SceneView
 import io.github.sceneview.SurfaceType
@@ -21,6 +23,7 @@ import io.github.sceneview.rememberEnvironmentLoader
 import io.github.sceneview.rememberMainLightNode
 import io.github.sceneview.rememberModelInstance
 import io.github.sceneview.rememberModelLoader
+import io.github.sceneview.rememberView
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
@@ -44,7 +47,7 @@ object StationLayout {
     const val FOV_DEG = 45.0
     const val PITCH_DEG = 20f
     private const val DIST = 3.8f
-    private const val TARGET_Y = -0.12f
+    private const val TARGET_Y = 0.05f
 
     /** Высота (в единицах модели) точки причала под станцией, куда садится спутник. */
     const val DOCK_MODEL_Y = -1.80f
@@ -98,6 +101,18 @@ fun StationView3D(
 
         val engine = rememberEngine()
         val modelLoader = rememberModelLoader(engine)
+        val view = rememberView(engine)
+        // аппаратный Bloom Filament: сияют только по-настоящему яркие (emissive > 1) неоновые сегменты колец и маячки
+        SideEffect {
+            view.bloomOptions = View.BloomOptions().apply {
+                enabled = true
+                threshold = true
+                strength = 0.32f
+                resolution = 384
+                levels = 6
+                blendMode = View.BloomOptions.BlendMode.ADD
+            }
+        }
         val environmentLoader = rememberEnvironmentLoader(engine)
         val cameraNode = rememberCameraNode(engine) {
             position = StationLayout.cameraPosition()
@@ -126,6 +141,7 @@ fun StationView3D(
                     this.translationX = slide() * (size.width / StationLayout.VIEW_W_FRAC)
                 },
             engine = engine,
+            view = view,
             modelLoader = modelLoader,
             environmentLoader = environmentLoader,
             environment = rememberEnvironment(environmentLoader, isOpaque = false),
