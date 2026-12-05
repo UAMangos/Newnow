@@ -36,6 +36,12 @@ import com.invisible.app.ui.theme.BodyStyle
 import com.invisible.app.ui.theme.NeonCyan
 
 /**
+ * Добавка к высоте ВСЕХ кнопок приложения (~1 мм на экране). Распределяется поровну на верхний и нижний отступ,
+ * поэтому полная высота кнопки растёт ровно на это значение. Общие кнопки берут её отсюда.
+ */
+val ButtonExtraHeight: Dp = 6.dp
+
+/**
  * Объёмная неоновая кнопка: выпуклая грань с градиентом, бликом и свечением стоит на тёмной боковой стенке.
  * При нажатии грань продавливается вниз и закрывает стенку.
  */
@@ -102,7 +108,7 @@ fun Neon3DButton(
                         strokeWidth = 1.6.dp.toPx()
                     )
                 }
-                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding + ButtonExtraHeight / 2),
             contentAlignment = Alignment.Center,
             content = content
         )

@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,26 +32,33 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.invisible.app.audio.AudioEngine
@@ -315,9 +323,15 @@ private fun SotaScene(
         }
     }
 
-    Canvas(modifier = modifier.height(230.dp)) {
-        drawSota(clock.value, blink, level.coerceIn(0, 4), color, operator, measurer)
-    }
+    // кэш телефона (геометрия, кисти, пути, раскладка названия оператора) строится один раз на размер/оператора
+    Spacer(
+        modifier = modifier
+            .height(230.dp)
+            .drawWithCache {
+                val pc = buildPhoneCache(size.width, size.height, operator, measurer)
+                onDrawBehind { drawSota(clock.value, blink, level.coerceIn(0, 4), color, pc) }
+            }
+    )
 }
 
 private fun smooth01(x: Float): Float {
@@ -325,13 +339,329 @@ private fun smooth01(x: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
+// ============================================================================
+//  Смартфон SOTA: псевдо-3D (кэш геометрии, кистей, путей и раскладки текста строится один раз)
+// ============================================================================
+
+private val SotaGlass = Color(0xFF00E5FF)
+
+/** Локальные координаты телефона: (0,0) — центр корпуса. Ничего из этого не создаётся в кадре. */
+private class PhoneCache(
+    val u: Float,
+    val pw: Float,
+    val ph: Float,
+    val depth: Float,
+    val dirX: Float,
+    val dirY: Float,
+    val corner: CornerRadius,
+    val bezelCorner: CornerRadius,
+    val inset: Float,
+    val sl: Float,
+    val st: Float,
+    val sw: Float,
+    val sh: Float,
+    val scrCorner: CornerRadius,
+    val layerColors: Array<Color>,
+    val plateBrush: Brush,
+    val edgeBrush: Brush,
+    val sheen: Brush,
+    val screenBrush: Brush,
+    val glowBrush: Brush,
+    val screenPath: Path,
+    val gloss: Path,
+    val glint: Path,
+    val halo: Brush,
+    val shock: Brush,
+    val ringWide: Stroke,
+    val ringThin: Stroke,
+    val edgeStroke: Stroke,
+    val iconStroke: Stroke,
+    val nameLayout: TextLayoutResult,
+    val nameTopLeft: Offset,
+    val nameShadow: Shadow
+)
+
+private fun Density.buildPhoneCache(w: Float, h: Float, operator: String, measurer: TextMeasurer): PhoneCache {
+    val u = 1.dp.toPx()
+    val ph = h * 0.60f
+    val pw = ph * 0.50f
+    val depth = 9f * u
+    val n = 7
+    // слои толщины корпуса: ближний к лицу — светлый титан, дальний — тёмный (скругление торца)
+    val layerColors = Array(n) { i -> lerp(Color(0xFFA3AFBE), Color(0xFF232A34), i / (n - 1f)) }
+    val inset = pw * 0.07f
+    val sl = -pw / 2f + inset
+    val st = -ph / 2f + inset * 1.5f
+    val sw = pw - inset * 2f
+    val sh = ph - inset * 3f
+    val scrCorner = CornerRadius(pw * 0.11f)
+
+    // название оператора: шрифт подгоняется под ширину экрана, раскладка считается один раз
+    val name = operator.trim().ifBlank { "Нет сети" }
+    val maxW = sw * 0.88f
+    var fs = pw * 0.19f
+    var layout = measurer.measure(
+        text = name,
+        style = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = fs.toSp()),
+        softWrap = false,
+        maxLines = 1
+    )
+    if (layout.size.width > maxW) {
+        fs *= maxW / layout.size.width
+        layout = measurer.measure(
+            text = name,
+            style = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = fs.toSp()),
+            softWrap = false,
+            maxLines = 1
+        )
+    }
+
+    return PhoneCache(
+        u = u, pw = pw, ph = ph, depth = depth, dirX = 0.80f, dirY = 0.36f,
+        corner = CornerRadius(pw * 0.16f),
+        bezelCorner = CornerRadius(pw * 0.135f),
+        inset = inset, sl = sl, st = st, sw = sw, sh = sh, scrCorner = scrCorner,
+        layerColors = layerColors,
+        plateBrush = Brush.linearGradient(
+            0f to Color(0xFF7B8898),
+            0.45f to Color(0xFF28313D),
+            1f to Color(0xFF414E5F),
+            start = Offset(-pw / 2f, -ph / 2f),
+            end = Offset(pw / 2f, ph / 2f)
+        ),
+        edgeBrush = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.85f),
+            1f to Color.White.copy(alpha = 0.06f),
+            startY = -ph / 2f,
+            endY = ph / 2f
+        ),
+        // стеклянный глянец по всей лицевой стороне
+        sheen = Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.20f),
+            0.38f to Color.Transparent,
+            start = Offset(-pw / 2f, -ph / 2f),
+            end = Offset(pw / 2f, ph / 2f)
+        ),
+        screenBrush = Brush.verticalGradient(
+            listOf(Color(0xFF07131D), Color(0xFF0B2A3A)),
+            startY = st,
+            endY = st + sh
+        ),
+        glowBrush = Brush.radialGradient(
+            listOf(SotaGlass.copy(alpha = 0.62f), SotaGlass.copy(alpha = 0.12f)),
+            center = Offset(0f, st + sh * 0.45f),
+            radius = sh * 0.75f
+        ),
+        screenPath = Path().apply {
+            addRoundRect(RoundRect(sl, st, sl + sw, st + sh, scrCorner))
+        },
+        gloss = Path().apply {
+            moveTo(sl, st + sh * 0.05f)
+            lineTo(sl + sw * 0.70f, st)
+            lineTo(sl, st + sh * 0.50f)
+            close()
+        },
+        glint = Path(),
+        halo = Brush.radialGradient(
+            listOf(SotaGlass, Color.Transparent),
+            center = Offset.Zero,
+            radius = ph * 0.85f
+        ),
+        // шаровая оболочка волны приёма: прозрачная середина, яркая кромка
+        shock = Brush.radialGradient(
+            0f to Color.Transparent,
+            0.62f to SotaGlass.copy(alpha = 0.04f),
+            0.93f to SotaGlass.copy(alpha = 0.38f),
+            1f to Color.Transparent,
+            center = Offset.Zero,
+            radius = ph * 0.8f
+        ),
+        ringWide = Stroke(6f * u, cap = StrokeCap.Round),
+        ringThin = Stroke(1.8f * u, cap = StrokeCap.Round),
+        edgeStroke = Stroke(1.4f * u),
+        iconStroke = Stroke(2f * u, cap = StrokeCap.Round),
+        nameLayout = layout,
+        nameTopLeft = Offset(-layout.size.width / 2f, st + sh * 0.56f - layout.size.height / 2f),
+        nameShadow = Shadow(SotaGlass.copy(alpha = 0.9f), Offset.Zero, 10f)
+    )
+}
+
+/**
+ * Волны приёма вокруг телефона в 3D: горизонтальные кольца-эллипсы и шаровая оболочка.
+ * Задняя дуга ([front] = false) рисуется ДО корпуса, передняя ([front] = true) — ПОСЛЕ, поэтому волна
+ * огибает телефон. Начало координат — центр телефона.
+ */
+private fun DrawScope.drawRecvRings(pc: PhoneCache, t: Float, front: Boolean) {
+    val base = t - 0.54f
+    if (base < 0f || base > 1.4f) return
+    val start = if (front) 0f else 180f
+    val mul = if (front) 1f else 0.40f
+    for (k in 0..2) {
+        val q = (base - k * 0.11f) / 0.62f
+        if (q <= 0f || q >= 1f) continue
+        val e = q * (2f - q)
+        val r = pc.pw * (0.80f + 2.0f * e)
+        val ry = r * 0.36f
+        val a = sin(q * 3.14159f) * (1f - 0.18f * k) * mul
+        val tl = Offset(-r, -ry)
+        val sz = Size(r * 2f, ry * 2f)
+        drawArc(SotaGlass.copy(alpha = 0.10f * a), start, 180f, false, tl, sz, style = pc.ringWide)
+        drawArc(Color(0xFFBFF6FF).copy(alpha = 0.85f * a), start, 180f, false, tl, sz, style = pc.ringThin)
+    }
+    if (!front) {
+        val q = (base / 0.75f).coerceIn(0f, 1f)
+        if (q > 0.001f && q < 0.999f) {
+            scale(0.45f + 1.0f * q, Offset.Zero) {
+                drawCircle(pc.shock, pc.ph * 0.8f, Offset.Zero, alpha = ((1f - q) * 0.9f).coerceIn(0f, 1f))
+            }
+        }
+    }
+}
+
+/**
+ * Объёмный смартфон: титановый корпус выдавлен слоями (толщина 9dp), боковые кнопки на торце,
+ * стеклянная лицевая панель с глянцем и бегущим бликом по экрану. Начало координат — центр телефона.
+ */
+private fun DrawScope.drawPhone3D(pc: PhoneCache, level: Int, color: Color, ms: Float, scr: Float, rs: Float) {
+    val u = pc.u
+    val pw = pc.pw
+    val ph = pc.ph
+    val left = -pw / 2f
+    val top = -ph / 2f
+    val body = Size(pw, ph)
+    val d = pc.depth
+
+    // тень корпуса
+    drawRoundRect(
+        Color.Black.copy(alpha = 0.35f),
+        Offset(left + pc.dirX * d * 1.25f + 2f * u, top + pc.dirY * d * 1.25f + 4f * u),
+        body,
+        pc.corner
+    )
+    // толщина титанового корпуса: слои от дальнего к ближнему
+    val n = pc.layerColors.size
+    for (i in n - 1 downTo 0) {
+        val f = (i + 1f) / n
+        drawRoundRect(pc.layerColors[i], Offset(left + pc.dirX * d * f, top + pc.dirY * d * f), body, pc.corner)
+    }
+    // боковые кнопки на правом торце: питание и две клавиши громкости
+    val bx = pw / 2f + pc.dirX * d * 0.55f - 1.2f * u
+    val by0 = pc.dirY * d * 0.55f
+    drawRoundRect(Color(0xFFC9D3DF), Offset(bx, by0 - ph * 0.05f), Size(2.6f * u, ph * 0.15f), CornerRadius(1.3f * u))
+    drawRoundRect(Color(0xFF47515E), Offset(bx + 1.6f * u, by0 - ph * 0.05f), Size(1.0f * u, ph * 0.15f), CornerRadius(0.5f * u))
+    for (k in 0..1) {
+        val y = by0 - ph * (0.32f - 0.11f * k)
+        drawRoundRect(Color(0xFFC9D3DF), Offset(bx, y), Size(2.6f * u, ph * 0.085f), CornerRadius(1.3f * u))
+        drawRoundRect(Color(0xFF47515E), Offset(bx + 1.6f * u, y), Size(1.0f * u, ph * 0.085f), CornerRadius(0.5f * u))
+    }
+
+    // лицевая панель: титановая рамка, глянец, тёмное стекло
+    drawRoundRect(pc.plateBrush, Offset(left, top), body, pc.corner)
+    drawRoundRect(pc.sheen, Offset(left, top), body, pc.corner)
+    drawRoundRect(pc.edgeBrush, Offset(left, top), body, pc.corner, style = pc.edgeStroke)
+    drawRoundRect(
+        Color(0xFF04070B),
+        Offset(left + pc.inset * 0.45f, top + pc.inset * 0.45f),
+        Size(pw - pc.inset * 0.9f, ph - pc.inset * 0.9f),
+        pc.bezelCorner
+    )
+
+    // экран
+    val sl = pc.sl
+    val st = pc.st
+    val sw = pc.sw
+    val sh = pc.sh
+    drawRoundRect(pc.screenBrush, Offset(sl, st), Size(sw, sh), pc.scrCorner)
+    // свечение экрана: зажигается при приёме и плавно гаснет
+    if (scr > 0f) {
+        drawRoundRect(pc.glowBrush, Offset(sl, st), Size(sw, sh), pc.scrCorner, alpha = scr)
+    }
+    // вырез камеры
+    drawRoundRect(Color.Black, Offset(-pw * 0.12f, st + 4f * u), Size(pw * 0.24f, 5f * u), CornerRadius(3f * u))
+    drawCircle(Color(0xFF123A5C), 1.2f * u, Offset(pw * 0.07f, st + 6.5f * u))
+
+    if (scr > 0.01f) {
+        // индикатор уровня сигнала (4 полоски) в строке состояния
+        val barW = 3.2f * u
+        for (i in 0..3) {
+            val bh = (4f + 3.2f * i) * u
+            val bxx = sl + sw - 6f * u - (3 - i) * (barW + 2f * u) - barW
+            val filled = i < level
+            drawRect(
+                if (filled) color.copy(alpha = scr) else Color.White.copy(alpha = 0.18f * scr),
+                topLeft = Offset(bxx, st + 14f * u - bh),
+                size = Size(barW, bh)
+            )
+        }
+        // иконка приёма: три дуги зажигаются по очереди
+        val icx = 0f
+        val icy = st + sh * 0.30f
+        for (i in 1..3) {
+            val rr = pw * 0.075f * i
+            val on = (rs * 4f - (i - 1) * 0.7f).coerceIn(0f, 1f)
+            drawArc(
+                SotaGlass.copy(alpha = (0.25f + 0.75f * on) * scr),
+                -135f, 90f, false,
+                Offset(icx - rr, icy - rr), Size(rr * 2f, rr * 2f),
+                style = pc.iconStroke
+            )
+        }
+        drawCircle(Color.White.copy(alpha = 0.9f * scr), radius = 2.8f * u, center = Offset(icx, icy + pw * 0.05f))
+        // название мобильного оператора (раскладка из кэша)
+        drawText(
+            pc.nameLayout,
+            color = Color.White,
+            topLeft = pc.nameTopLeft,
+            alpha = scr,
+            shadow = pc.nameShadow
+        )
+        // строки «данных»
+        for (i in 0..2) {
+            val lw = sw * (0.62f - 0.12f * i)
+            drawRoundRect(
+                SotaGlass.copy(alpha = 0.30f * scr),
+                topLeft = Offset(sl + sw * 0.12f, st + sh * 0.76f + i * 7f * u),
+                size = Size(lw, 3f * u),
+                cornerRadius = CornerRadius(1.5f * u)
+            )
+        }
+    }
+
+    // стеклянные блики по экрану: статичный угловой + бегущая диагональная полоса (клип по экрану)
+    clipPath(pc.screenPath) {
+        drawPath(pc.gloss, Color.White.copy(alpha = 0.09f))
+        val gp = (ms / 4200f) % 1f
+        if (gp < 0.5f) {
+            val f = gp / 0.5f
+            val skew = sh * 0.45f
+            val bw = sw * 0.20f
+            val x0 = sl - skew + f * (sw + skew + bw)
+            val p = pc.glint
+            p.reset()
+            p.moveTo(x0, st)
+            p.lineTo(x0 + bw, st)
+            p.lineTo(x0 + bw - skew, st + sh)
+            p.lineTo(x0 - skew, st + sh)
+            p.close()
+            drawPath(p, Color.White.copy(alpha = 0.16f * sin(f * 3.14159f)))
+        }
+    }
+    drawRoundRect(Color.White.copy(alpha = 0.16f), Offset(sl, st), Size(sw, sh), pc.scrCorner, style = pc.edgeStroke)
+    // полоса «домой»
+    drawRoundRect(
+        Color.White.copy(alpha = 0.55f),
+        topLeft = Offset(-pw * 0.14f, top + ph - pc.inset * 0.95f),
+        size = Size(pw * 0.28f, 2.6f * u),
+        cornerRadius = CornerRadius(1.3f * u)
+    )
+}
+
 private fun DrawScope.drawSota(
     ms: Float,
     blink: Float,
     level: Int,
     color: Color,
-    operator: String,
-    measurer: TextMeasurer
+    pc: PhoneCache
 ) {
     // t: 0..1 — импульс передачи, дальше (до 2) — пауза; волна и вспышка в паузе уже погасли
     val t = ms / SOTA_PULSE_MS
@@ -622,7 +952,7 @@ private fun DrawScope.drawSota(
         )
     }
 
-    // ================= СМАРТФОН =================
+    // ================= СМАРТФОН (псевдо-3D) =================
     // секунды с момента касания волной телефона
     val rs = (ms - SOTA_RECV_MS) / 1000f
     // экран: быстро загорается, ~2 с держит название оператора, затем плавно гаснет до следующего приёма
@@ -639,184 +969,42 @@ private fun DrawScope.drawSota(
     val shakeY = cos(rs * 97f) * 4.2f * u * shk
     val wobble = sin(rs * 74f) * 7.5f * shk
 
-    // ореол
-    drawCircle(
-        Brush.radialGradient(
-            listOf(glassCyan.copy(alpha = 0.10f + 0.45f * g), Color.Transparent),
-            center = Offset(px, py),
-            radius = ph * 0.85f
-        ),
-        radius = ph * 0.85f,
-        center = Offset(px, py)
-    )
+    translate(px, py) {
+        // ореол
+        drawCircle(pc.halo, ph * 0.85f, Offset.Zero, alpha = (0.10f + 0.45f * g).coerceIn(0f, 1f))
+        // задние дуги объёмных волн приёма (за корпусом)
+        drawRecvRings(pc, t, false)
+    }
     // кольцо «приёма» на телефоне
     val rt = ((t - 0.54f) / 0.32f)
     if (rt in 0f..1f) {
-        drawCircle(glassCyan.copy(alpha = 0.7f * (1f - rt)), radius = (10f + 0.38f * ph / u * smooth01(rt)) * u, center = target, style = Stroke(2f * u))
+        drawCircle(glassCyan.copy(alpha = 0.7f * (1f - rt)), radius = (10f + 0.38f * ph / u * smooth01(rt)) * u, center = target, style = pc.ringThin)
     }
     // «вибро-дуги» по бокам телефона на время дрожания
     if (shk > 0.02f) {
-        for (side in intArrayOf(-1, 1)) {
+        for (sideIdx in 0..1) {
+            val side = if (sideIdx == 0) -1 else 1
             for (i in 1..3) {
                 val rr = pw * (0.14f + 0.12f * i)
-                val c = Offset(px + side * pw * 0.60f + shakeX, py + shakeY)
+                val cX = px + side * pw * 0.60f + shakeX
+                val cY = py + shakeY
                 drawArc(
                     glassCyan.copy(alpha = 0.75f * shk / i),
                     if (side > 0) -38f else 142f, 76f, false,
-                    Offset(c.x - rr, c.y - rr), Size(rr * 2f, rr * 2f),
-                    style = Stroke(1.8f * u, cap = StrokeCap.Round)
+                    Offset(cX - rr, cY - rr), Size(rr * 2f, rr * 2f),
+                    style = pc.ringThin
                 )
             }
         }
     }
 
-    translate(shakeX, shakeY) {
-        rotate(-7f + wobble, pivot = Offset(px, py)) {
-            val left = px - pw / 2f
-            val topP = py - ph / 2f
-            val corner = CornerRadius(pw * 0.16f)
-            // боковая грань (толщина корпуса)
-            drawRoundRect(
-                Brush.horizontalGradient(listOf(Color(0xFF0B1118), Color(0xFF2A3644)), startX = left, endX = left + pw + 8f * u),
-                topLeft = Offset(left + 5f * u, topP + 5f * u),
-                size = Size(pw, ph),
-                cornerRadius = corner
-            )
-            // корпус
-            drawRoundRect(
-                Brush.linearGradient(
-                    listOf(Color(0xFF5B6B7C), Color(0xFF1B232D), Color(0xFF2F3B49)),
-                    start = Offset(left, topP),
-                    end = Offset(left + pw, topP + ph)
-                ),
-                topLeft = Offset(left, topP),
-                size = Size(pw, ph),
-                cornerRadius = corner
-            )
-            drawRoundRect(
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.05f)), startY = topP, endY = topP + ph),
-                topLeft = Offset(left, topP),
-                size = Size(pw, ph),
-                cornerRadius = corner,
-                style = Stroke(1.4f * u)
-            )
-            // экран
-            val inset = pw * 0.07f
-            val sl = left + inset
-            val st = topP + inset * 1.5f
-            val sw = pw - inset * 2f
-            val sh = ph - inset * 3f
-            val scrCorner = CornerRadius(pw * 0.11f)
-            drawRoundRect(
-                Brush.verticalGradient(listOf(Color(0xFF07131D), Color(0xFF0B2A3A)), startY = st, endY = st + sh),
-                topLeft = Offset(sl, st),
-                size = Size(sw, sh),
-                cornerRadius = scrCorner
-            )
-            // свечение экрана: зажигается при приёме и плавно гаснет
-            if (scr > 0f) {
-                drawRoundRect(
-                    Brush.radialGradient(
-                        listOf(glassCyan.copy(alpha = 0.62f * scr), glassCyan.copy(alpha = 0.12f * scr)),
-                        center = Offset(sl + sw / 2f, st + sh * 0.45f),
-                        radius = sh * 0.75f
-                    ),
-                    topLeft = Offset(sl, st),
-                    size = Size(sw, sh),
-                    cornerRadius = scrCorner
-                )
-            }
-            // вырез камеры
-            drawRoundRect(
-                Color.Black,
-                topLeft = Offset(px - pw * 0.12f, st + 4f * u),
-                size = Size(pw * 0.24f, 5f * u),
-                cornerRadius = CornerRadius(3f * u)
-            )
-
-            if (scr > 0.01f) {
-                // индикатор уровня сигнала (4 полоски) в строке состояния
-                val barW = 3.2f * u
-                for (i in 0..3) {
-                    val bh = (4f + 3.2f * i) * u
-                    val bx = sl + sw - 6f * u - (3 - i) * (barW + 2f * u) - barW
-                    val filled = i < level
-                    drawRect(
-                        if (filled) color.copy(alpha = scr) else Color.White.copy(alpha = 0.18f * scr),
-                        topLeft = Offset(bx, st + 14f * u - bh),
-                        size = Size(barW, bh)
-                    )
-                }
-                // иконка приёма: три дуги зажигаются по очереди
-                val ic = Offset(px, st + sh * 0.30f)
-                for (i in 1..3) {
-                    val rr = pw * 0.075f * i
-                    val on = (rs * 4f - (i - 1) * 0.7f).coerceIn(0f, 1f)
-                    drawArc(
-                        glassCyan.copy(alpha = (0.25f + 0.75f * on) * scr),
-                        -135f, 90f, false,
-                        Offset(ic.x - rr, ic.y - rr), Size(rr * 2f, rr * 2f),
-                        style = Stroke(2f * u, cap = StrokeCap.Round)
-                    )
-                }
-                drawCircle(Color.White.copy(alpha = 0.9f * scr), radius = 2.8f * u, center = ic + Offset(0f, pw * 0.05f))
-
-                // название мобильного оператора по центру экрана (шрифт подгоняется под ширину экрана)
-                val name = operator.trim().ifBlank { "Нет сети" }
-                val maxW = sw * 0.88f
-                var fs = pw * 0.19f
-                var layout = measurer.measure(
-                    text = name,
-                    style = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = fs.toSp()),
-                    softWrap = false,
-                    maxLines = 1
-                )
-                if (layout.size.width > maxW) {
-                    fs *= maxW / layout.size.width
-                    layout = measurer.measure(
-                        text = name,
-                        style = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = fs.toSp()),
-                        softWrap = false,
-                        maxLines = 1
-                    )
-                }
-                drawText(
-                    layout,
-                    color = Color.White,
-                    topLeft = Offset(px - layout.size.width / 2f, st + sh * 0.56f - layout.size.height / 2f),
-                    alpha = scr,
-                    shadow = Shadow(glassCyan.copy(alpha = 0.9f * scr), Offset.Zero, 10f)
-                )
-
-                // строки «данных»
-                for (i in 0..2) {
-                    val lw = sw * (0.62f - 0.12f * i)
-                    drawRoundRect(
-                        glassCyan.copy(alpha = 0.30f * scr),
-                        topLeft = Offset(sl + sw * 0.12f, st + sh * 0.76f + i * 7f * u),
-                        size = Size(lw, 3f * u),
-                        cornerRadius = CornerRadius(1.5f * u)
-                    )
-                }
-            }
-
-            // диагональный блик стекла
-            val gloss = Path().apply {
-                moveTo(sl, st + sh * 0.05f)
-                lineTo(sl + sw * 0.70f, st)
-                lineTo(sl, st + sh * 0.50f)
-                close()
-            }
-            drawPath(gloss, Color.White.copy(alpha = 0.07f))
-            // полоса «домой»
-            drawRoundRect(
-                Color.White.copy(alpha = 0.55f),
-                topLeft = Offset(px - pw * 0.14f, topP + ph - inset * 0.95f),
-                size = Size(pw * 0.28f, 2.6f * u),
-                cornerRadius = CornerRadius(1.3f * u)
-            )
+    translate(px + shakeX, py + shakeY) {
+        rotate(-7f + wobble, pivot = Offset.Zero) {
+            drawPhone3D(pc, level, color, ms, scr, rs)
         }
     }
+    // передние дуги волн приёма (поверх корпуса)
+    translate(px, py) { drawRecvRings(pc, t, true) }
 
     // ================= ОТВЕТНЫЙ ИМПУЛЬС ТЕЛЕФОНА → ЭФИР =================
     if (rm in 0f..1f) {

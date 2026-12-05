@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.invisible.app.ui.components.HexPrism3D
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -51,6 +52,17 @@ import kotlin.math.sqrt
 private const val DEV_TAU = (2.0 * PI).toFloat()
 
 private val devPath = Path()
+
+/** Одна призма на все узлы медузы (кэш по плотности экрана): ничего не создаётся в кадре. */
+private var jellyPrismCache: HexPrism3D? = null
+
+private fun jellyPrism(u: Float): HexPrism3D {
+    val cur = jellyPrismCache
+    if (cur != null && cur.u == u) return cur
+    val created = HexPrism3D(u)
+    jellyPrismCache = created
+    return created
+}
 private val devPath2 = Path()
 
 private fun frac(x: Float): Float = x - floor(x)
@@ -848,9 +860,18 @@ private fun DrawScope.drawJellyfish(ext: Float, t: Float, st: Float, color: Colo
         val end = Offset(px(1f), py(1f))
         val nodeOn = smooth01((st - 0.8f - i * 0.36f) / 0.3f) * ext
         if (nodeOn > 0.01f) {
-            hexPath(node.x, node.y, 6.5f * u * nodeOn, 0.55f, devPath)
-            drawPath(devPath, color2.copy(alpha = 0.9f * nodeOn))
-            drawPath(devPath, lightenColor(color2, 0.5f).copy(alpha = nodeOn), style = Stroke(1.1f * u))
+            // узел-устройство: объёмная шестигранная призма с боковыми гранями и светящейся крышкой
+            jellyPrism(u).draw(
+                s = this,
+                c = Offset(node.x, node.y + 3f * u),
+                r = 6.5f * u * nodeOn,
+                hgt = 9f * u * nodeOn,
+                sq = 0.55f,
+                rot = t * 0.9f + i,
+                col = color2,
+                lit = 0.6f + 0.4f * sin(t * 3f + i),
+                alpha = nodeOn
+            )
             val rt = frac(t * 0.8f + i * 0.1f)
             val rr = (4f + 20f * rt) * u
             drawOval(

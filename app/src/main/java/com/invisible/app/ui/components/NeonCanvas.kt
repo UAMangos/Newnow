@@ -3,9 +3,11 @@ package com.invisible.app.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -26,6 +29,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -33,6 +38,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.invisible.app.ui.theme.NeonGreen
 import com.invisible.app.ui.theme.neonColor
@@ -174,54 +180,192 @@ fun RadarView(
     }
 }
 
-/** Неоновая Bluetooth-волна: расходящиеся круги и значок в центре. */
+/** Кэш Bluetooth-сцены: ярусы, сферы, руна, Stroke. Строится один раз на размер и цвет. */
+private class BtCache(
+    val u: Float,
+    val w: Float,
+    val floorY: Float,
+    val tiers: Array<Tier3D>,
+    val orb: Sphere3D,
+    val mini: Sphere3D,
+    val orbR: Float,
+    val orbY: Float,
+    val rune: Path,
+    val runeSide: Stroke,
+    val runeFace: Stroke,
+    val runeGlow: Stroke,
+    val ringWide: Stroke,
+    val ringThin: Stroke,
+    val ringDepth: Stroke,
+    val floorGlow: Brush
+)
+
+private fun Density.buildBtCache(w: Float, h: Float, color: Color): BtCache {
+    val u = 1.dp.toPx()
+    val cx = w / 2f
+    val floorY = h * 0.80f
+    val thk = h * 0.032f
+    val sq = 0.28f
+    val tiers = arrayOf(
+        Tier3D(cx, floorY, w * 0.40f, sq, thk, Color(0xFF4F6A84), Color(0xFF16222F), Color(0xFF060B11), Color(0xFF2B4058), u),
+        Tier3D(cx, floorY - thk * 0.9f, w * 0.28f, sq, thk, Color(0xFF6B88A3), Color(0xFF223446), Color(0xFF080E16), Color(0xFF3A536C), u)
+    )
+    val orbR = w * 0.17f
+    val orbY = tiers[1].topY - orbR * 1.30f
+    val s = orbR * 0.40f
+    // руна Bluetooth вокруг (0,0): строится один раз, на кадре сдвигается через translate
+    val rune = Path().apply {
+        moveTo(-s, -s * 0.6f)
+        lineTo(s, s * 0.6f)
+        lineTo(0f, s * 1.4f)
+        lineTo(0f, -s * 1.4f)
+        lineTo(s, -s * 0.6f)
+        lineTo(-s, s * 0.6f)
+    }
+    return BtCache(
+        u = u, w = w, floorY = floorY, tiers = tiers,
+        orb = Sphere3D(orbR, lerp(Color(0xFF223A55), color, 0.40f), color, u),
+        mini = Sphere3D(w * 0.032f, lerp(Color(0xFF2A4258), color, 0.55f), color, u),
+        orbR = orbR, orbY = orbY, rune = rune,
+        runeSide = Stroke(4.4f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        runeFace = Stroke(3.6f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        runeGlow = Stroke(11f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        ringWide = Stroke(12f * u),
+        ringThin = Stroke(2f * u),
+        ringDepth = Stroke(3f * u),
+        floorGlow = Brush.radialGradient(
+            listOf(color, Color.Transparent),
+            center = Offset(cx, floorY),
+            radius = w * 0.5f
+        )
+    )
+}
+
+/** Мини-сфера на орбите вокруг ядра. [front] выбирает полуорбиту (за ядром или перед ним). */
+private fun DrawScope.drawBtOrbiters(c: BtCache, t: Float, act: Float, color: Color, front: Boolean) {
+    val cx = c.w / 2f
+    val orbitRx = c.w * 0.34f
+    val orbitRy = c.w * 0.085f
+    val orbitY = c.tiers[1].topY - c.orbR * 0.95f
+    for (k in 0..2) {
+        val ang = t * (0.7f + 0.9f * act) + k * 2.0943952f
+        val sn = sin(ang)
+        if ((sn >= 0f) != front) continue
+        val persp = 0.8f + 0.4f * (0.5f + 0.5f * sn)
+        val p = Offset(cx + cos(ang) * orbitRx, orbitY + sn * orbitRy)
+        scale(persp, p) {
+            c.mini.drawHalo(this, p, 0.25f + 0.45f * act)
+            c.mini.draw(this, p, 0.85f, color, 0.35f + 0.5f * act)
+        }
+    }
+}
+
+/**
+ * Bluetooth-сцена в псевдо-3D: парящее стеклянное ядро с выдавленной руной на двухъярусной платформе,
+ * отражение на крышке, три орбитальных спутника (с правильной глубиной: задние до ядра, передние после)
+ * и расходящиеся по полу кольца с «толщиной». Кисти и пути кэшируются в drawWithCache.
+ */
 @Composable
 fun WavesView(active: Boolean, color: Color, modifier: Modifier = Modifier) {
     val clock = frameSeconds()
-    val path = remember { Path() }
-    NeonCanvas(modifier.aspectRatio(1f), 14.dp) { glow ->
-        val p = loopPhase(clock.value, 2.6f)
-        val c = center
-        val maxR = size.minDimension / 2f
-        if (active) {
-            for (k in 0 until 4) {
-                val ph = (p + k / 4f) % 1f
-                val col = neonColor(0.55f + 0.2f * ph)
-                val a = (1f - ph)
-                drawCircle(
-                    color = col.copy(alpha = a * if (glow) 0.95f else 0.9f),
-                    radius = maxR * ph,
-                    center = c,
-                    style = Stroke(((if (glow) 8f else 2f) + 3f * a).dp.toPx())
-                )
+    val act = animateFloatAsState(if (active) 1f else 0f, tween(600), label = "btAct")
+    Spacer(
+        modifier = modifier
+            .aspectRatio(1f)
+            .drawWithCache {
+                val c = buildBtCache(size.width, size.height, color)
+                onDrawBehind { drawBtScene(c, clock.value, act.value, color) }
             }
-        } else {
-            drawCircle(
-                color.copy(alpha = 0.5f),
-                maxR * 0.5f,
-                c,
-                style = Stroke(if (glow) 6.dp.toPx() else 2.dp.toPx())
+    )
+}
+
+private fun DrawScope.drawBtScene(c: BtCache, t: Float, act: Float, color: Color) {
+    val u = c.u
+    val w = c.w
+    val cx = w / 2f
+    val floorY = c.floorY
+    val p = loopPhase(t, 2.6f)
+    val pulse = 0.5f + 0.5f * sin(t * 4.2f)
+
+    // свечение на полу
+    drawOval(
+        brush = c.floorGlow,
+        topLeft = Offset(cx - w * 0.5f, floorY - w * 0.18f),
+        size = Size(w, w * 0.36f),
+        alpha = 0.14f + 0.22f * act
+    )
+
+    // кольца на плоскости пола: выходят из-под платформы и расходятся
+    if (act > 0.01f) {
+        for (k in 0 until 4) {
+            val ph = (p + k / 4f) % 1f
+            val a = act * (1f - ph) * (1f - ph) * (ph * 6f).coerceAtMost(1f)
+            if (a <= 0.01f) continue
+            val rr = w * (0.12f + 0.36f * ph)
+            val tl = Offset(cx - rr, floorY - rr * 0.28f)
+            val sz = Size(rr * 2f, rr * 0.56f)
+            val col = neonColor(0.55f + 0.2f * ph)
+            drawOval(p3Shade(col, 0.6f).copy(alpha = 0.40f * a), Offset(tl.x, tl.y + 3f * u), sz, style = c.ringDepth)
+            drawOval(col.copy(alpha = 0.10f * a), tl, sz, style = c.ringWide)
+            drawOval(p3Tint(col, 0.3f).copy(alpha = 0.90f * a), tl, sz, style = c.ringThin)
+        }
+    }
+    // в покое — два мягких «дышащих» кольца
+    val idle = 1f - act
+    if (idle > 0.01f) {
+        for (k in 0..1) {
+            val rr = w * (0.44f - 0.07f * k) * (1f + 0.015f * sin(t * 1.6f + k))
+            drawOval(
+                color.copy(alpha = (0.20f + 0.12f * pulse) * idle),
+                Offset(cx - rr, floorY - rr * 0.28f),
+                Size(rr * 2f, rr * 0.56f),
+                style = c.ringThin
             )
         }
-        val s = maxR * 0.17f
-        path.rewind()
-        path.moveTo(c.x - s, c.y - s * 0.6f)
-        path.lineTo(c.x + s, c.y + s * 0.6f)
-        path.lineTo(c.x, c.y + s * 1.4f)
-        path.lineTo(c.x, c.y - s * 1.4f)
-        path.lineTo(c.x + s, c.y - s * 0.6f)
-        path.lineTo(c.x - s, c.y + s * 0.6f)
-        drawCircle(color.copy(alpha = if (glow) 0.6f else 0.2f), s * 1.9f, c)
-        drawPath(
-            path,
-            if (glow) color else Color.White,
-            style = Stroke(
-                if (glow) 9.dp.toPx() else 3.dp.toPx(),
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
+    }
+
+    // задние орбиты → платформа
+    drawBtOrbiters(c, t, act, color, false)
+    c.tiers[0].draw(this, color, 0.30f + 0.50f * act)
+    c.tiers[1].draw(this, color, 0.35f + 0.55f * act)
+
+    // ядро плавает; отражение на верхней крышке
+    val bob = sin(t / 3.0f * 6.2831855f) * 3f * u
+    val orbC = Offset(cx, c.orbY + bob)
+    val r = c.orbR
+    run {
+        val t1 = c.tiers[1]
+        scale(1f, -0.22f, Offset(cx, t1.topY)) {
+            c.orb.draw(this, orbC, 0.22f, color, 0.4f)
+        }
+        drawOval(
+            color.copy(alpha = 0.10f + 0.22f * (0.4f + 0.6f * act)),
+            Offset(cx - t1.rx * 0.8f, t1.topY - t1.rx * 0.8f * 0.28f),
+            Size(t1.rx * 1.6f, t1.rx * 1.6f * 0.28f)
         )
     }
+    c.orb.drawHalo(this, orbC, 0.25f + 0.55f * act * (0.6f + 0.4f * pulse))
+    c.orb.draw(this, orbC, 1f, color, 0.35f + 0.5f * act)
+
+    // руна: выдавленный объём (слои со смещением вниз-вправо) + светящаяся лицевая грань
+    translate(orbC.x, orbC.y) {
+        drawPath(c.rune, color.copy(alpha = 0.30f + 0.20f * act), style = c.runeGlow)
+        for (i in 6 downTo 1) {
+            translate(i * 0.8f * u, i * 0.8f * u) {
+                drawPath(c.rune, p3Shade(color, 0.35f + 0.08f * i), style = c.runeSide)
+            }
+        }
+        drawPath(c.rune, Color.White.copy(alpha = 0.78f + 0.22f * act), style = c.runeFace)
+    }
+    // искра на блике сферы
+    val sp = 0.5f + 0.5f * sin(t * 2.4f)
+    val sc = Offset(orbC.x - r * 0.38f, orbC.y - r * 0.46f)
+    val sl = r * (0.10f + 0.12f * sp)
+    drawLine(Color.White.copy(alpha = 0.35f + 0.5f * sp), Offset(sc.x - sl, sc.y), Offset(sc.x + sl, sc.y), 1.2f * u, StrokeCap.Round)
+    drawLine(Color.White.copy(alpha = 0.35f + 0.5f * sp), Offset(sc.x, sc.y - sl), Offset(sc.x, sc.y + sl), 1.2f * u, StrokeCap.Round)
+
+    // передние орбиты — поверх ядра
+    drawBtOrbiters(c, t, act, color, true)
 }
 
 /**

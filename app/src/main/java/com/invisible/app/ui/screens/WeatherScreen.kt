@@ -691,7 +691,7 @@ private fun RoundTipButton(
         label = "tipPress"
     )
     val faceW = 80.dp
-    val faceH = 38.dp
+    val faceH = 38.dp + 6.dp   // +6.dp высоты по общему правилу для кнопок (ButtonExtraHeight)
     val capsule = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
