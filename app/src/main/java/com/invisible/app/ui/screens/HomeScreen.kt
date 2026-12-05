@@ -150,7 +150,8 @@ fun HomeScreen(onNavigate: (String) -> Unit) {
             ) {
                 val gap = 16.dp
                 val byWidth: Dp = (maxWidth - gap) / 2
-                val byHeight: Dp = (maxHeight - gap * 2) / 3
+                // плитки вытянуты по вертикали на TILE_EXTRA_H (+7 dp): высоту строки учитываем при расчёте стороны
+                val byHeight: Dp = (maxHeight - gap * 2 - TILE_EXTRA_H * 3) / 3
                 val side: Dp = minOf(byWidth, byHeight)
 
                 Column(
@@ -278,6 +279,9 @@ private fun CopyrightFooter(phaseState: State<Float>, onClick: () -> Unit) {
     )
 }
 
+/** Добавка к высоте плитки (≈1.1 мм): плитки стройнее, вокруг значка больше воздуха. Размер значка не меняется. */
+private val TILE_EXTRA_H = 7.dp
+
 @Composable
 private fun NeonTile(
     title: String,
@@ -329,7 +333,7 @@ private fun NeonTile(
 
     Box(
         modifier = Modifier
-            .size(side)
+            .size(side, side + TILE_EXTRA_H)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -353,7 +357,7 @@ private fun NeonTile(
                 }
             }
     ) {
-        NeonCanvas(Modifier.size(side), 18.dp) { glow ->
+        NeonCanvas(Modifier.size(side, side + TILE_EXTRA_H), 18.dp) { glow ->
             val inset = 10.dp.toPx()
             val depth = depthDp.toPx()
             // лицевая грань: при нажатии уходит вниз (до 90% толщины), тень и боковина сжимаются
@@ -362,8 +366,9 @@ private fun NeonTile(
             val tl = Offset(inset, inset + sink)
             val sz = Size(size.width - inset * 2, faceH)
             val cr = CornerRadius(26.dp.toPx())
-            val ctr = Offset(size.width / 2f, tl.y + faceH * 0.42f)
-            val iconS = size.minDimension * 0.30f
+            // значок остаётся на прежнем месте и прежнего размера: считаем от высоты плитки без добавки
+            val ctr = Offset(size.width / 2f, tl.y + (faceH - TILE_EXTRA_H.toPx()) * 0.42f)
+            val iconS = size.width * 0.30f
             val faceBottom = tl.y + faceH
 
             if (glow) {

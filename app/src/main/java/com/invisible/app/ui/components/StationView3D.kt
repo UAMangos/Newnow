@@ -102,14 +102,14 @@ fun StationView3D(
         val engine = rememberEngine()
         val modelLoader = rememberModelLoader(engine)
         val view = rememberView(engine)
-        // аппаратный Bloom Filament: сияют только по-настоящему яркие (emissive > 1) неоновые сегменты колец и маячки
+        // аппаратный Bloom Filament: сияют только по-настоящему яркие (emissive 3.4–6, HDR) неоновые сегменты колец, их микро-диоды и маячки
         SideEffect {
             view.bloomOptions = View.BloomOptions().apply {
                 enabled = true
                 threshold = true
-                strength = 0.32f
+                strength = 0.55f
                 resolution = 384
-                levels = 6
+                levels = 7
                 blendMode = View.BloomOptions.BlendMode.ADD
             }
         }
