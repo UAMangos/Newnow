@@ -672,9 +672,9 @@ private fun AutoFitLine(
 }
 
 /**
- * Овальная капсула «нажми»: приглушённый оранжевый, тёмно-синий жирный текст без тени.
- * Объём как у кнопки «Назад»: тёмно-оранжевая нижняя ступенька 3 dp и тонкий светлый блик сверху;
- * при нажатии верхняя грань пружинно уходит вниз на 3 dp.
+ * Капсула «нажми» в стиле кнопки «Назад»: тёмная внутренняя подложка, яркая жёлто-оранжевая объёмная рамка,
+ * тёмно-оранжевая нижняя ступенька (толщина кнопки), тонкий блик сверху и чёткий светлый текст.
+ * При нажатии верхняя грань пружинно уходит вниз на толщину ступеньки.
  */
 @Composable
 private fun RoundTipButton(
@@ -684,29 +684,29 @@ private fun RoundTipButton(
 ) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val depth = 3.dp
+    val depth = 4.dp
     val pressShift by animateDpAsState(
         targetValue = if (pressed) depth else 0.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "tipPress"
     )
-    val faceW = 76.dp
-    val faceH = 37.dp
+    val faceW = 80.dp
+    val faceH = 38.dp
     val capsule = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
             .size(width = faceW, height = faceH + depth)
             .clickable(interactionSource = src, indication = null, onClick = onClick)
     ) {
-        // нижняя ступенька (толщина кнопки)
+        // нижняя ступенька (толщина кнопки): тёмно-оранжевая, с яркой кромкой снизу
         Box(
             Modifier
                 .offset(y = depth)
                 .size(width = faceW, height = faceH)
                 .clip(capsule)
-                .background(Color(0xFFB85D00))
+                .background(Brush.verticalGradient(listOf(Color(0xFFB85D00), Color(0xFF8A4300))))
         )
-        // верхняя грань
+        // верхняя грань: тёмная подложка и яркая объёмная жёлто-оранжевая рамка
         Box(
             modifier = Modifier
                 .offset(y = pressShift)
@@ -714,25 +714,25 @@ private fun RoundTipButton(
                 .clip(capsule)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFFF0B574), Color(0xFFE39A4A), Color(0xFFD48A3E))
+                        listOf(Color(0xFF4B3209), Color(0xFF2C1D07), Color(0xFF1B1204))
                     )
                 )
                 .border(
-                    1.dp,
-                    Brush.verticalGradient(listOf(Color(0xFFFFD9AA), Color(0xFFB8721F))),
+                    3.dp,
+                    Brush.verticalGradient(listOf(Color(0xFFFFE066), Color(0xFFFFB02E), Color(0xFFFF8A1A))),
                     capsule
                 )
                 .drawBehind {
-                    // тонкий светлый блик в верхней части
+                    // тонкий светлый блик в верхней части (как на «Назад»)
                     drawRoundRect(
                         Brush.verticalGradient(
-                            listOf(Color(0xFFFFE6C4).copy(alpha = 0.60f), Color.Transparent),
+                            listOf(Color(0xFFFFF0C2).copy(alpha = 0.55f), Color.Transparent),
                             startY = 0f,
-                            endY = size.height * 0.45f
+                            endY = size.height * 0.40f
                         ),
-                        topLeft = Offset(size.width * 0.12f, size.height * 0.07f),
-                        size = Size(size.width * 0.76f, size.height * 0.34f),
-                        cornerRadius = CornerRadius(size.height * 0.17f)
+                        topLeft = Offset(size.width * 0.14f, size.height * 0.08f),
+                        size = Size(size.width * 0.72f, size.height * 0.26f),
+                        cornerRadius = CornerRadius(size.height * 0.13f)
                     )
                 },
             contentAlignment = Alignment.Center
@@ -741,8 +741,8 @@ private fun RoundTipButton(
                 text,
                 maxLines = 1,
                 softWrap = false,
-                style = clearStyle(11, FontWeight.Bold, Color(0xFF0A1428), LabelFont)
-                    .copy(fontWeight = FontWeight.Bold, shadow = null, letterSpacing = 0.4.sp)
+                style = clearStyle(12, FontWeight.Bold, Color(0xFFFFF4D6), LabelFont)
+                    .copy(fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
             )
         }
     }

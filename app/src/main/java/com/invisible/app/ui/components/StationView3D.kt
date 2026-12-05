@@ -47,8 +47,10 @@ object StationLayout {
 
     /** Высота (в единицах модели) точки причала под станцией, куда садится спутник. */
     const val DOCK_MODEL_Y = -1.80f
-    /** Высота маячка на мачте. */
+    /** Высота зелёного маячка на шпиле. */
     const val BEACON_MODEL_Y = 1.06f
+    /** Высота красного маячка на нижнем стержне под кольцами. */
+    const val RED_BEACON_MODEL_Y = -1.50f
 
     fun cameraPosition(): Position {
         val th = Math.toRadians(PITCH_DEG.toDouble())
@@ -72,11 +74,12 @@ object StationLayout {
 
 /**
  * 3D-станция из assets (station_*.glb) на прозрачном фоне. Корпус стоит на месте, три кольца вращаются
- * вокруг вертикальной оси (среднее в обратную сторону), маячок на мачте зелёный, пока спутник на базе,
- * и красный мигающий, пока он вылетел.
+ * вокруг вертикальной оси (среднее в обратную сторону); сверху шпиль с пульсирующим зелёным маячком,
+ * снизу короткий стержень с пульсирующим красным.
  *
  * [clock] — секунды (общие часы экрана), [beacon] — 0 спутник на базе, 1 вылетел, [alpha] — прозрачность вида,
  * [slide] — сдвиг станции вправо в ширинах экрана: 0 — на месте, 1 — за правым краем (станция прилетает и улетает).
+ * [scale] — масштаб вида: станция «приплывает из глубины» (мало → 1) и «уходит вдаль» (1 → мало) вокруг своей оси.
  */
 @Composable
 fun StationView3D(
@@ -84,7 +87,8 @@ fun StationView3D(
     beacon: () -> Float,
     alpha: () -> Float,
     modifier: Modifier = Modifier,
-    slide: () -> Float = { 0f }
+    slide: () -> Float = { 0f },
+    scale: () -> Float = { 1f }
 ) {
     BoxWithConstraints(modifier = modifier) {
         val viewW = maxWidth * StationLayout.VIEW_W_FRAC
@@ -113,6 +117,10 @@ fun StationView3D(
                 .size(viewW, viewH)
                 .graphicsLayer {
                     this.alpha = alpha().coerceIn(0f, 1f)
+                    // центр вида стоит на оси станции по горизонтали, поэтому масштаб не сдвигает ось
+                    val sc = scale().coerceIn(0.05f, 1.5f)
+                    this.scaleX = sc
+                    this.scaleY = sc
                     // size.width — ширина вида; ширина экрана = она / VIEW_W_FRAC
                     this.translationX = slide() * (size.width / StationLayout.VIEW_W_FRAC)
                 },
@@ -140,18 +148,18 @@ fun StationView3D(
             val t = clock()
             val b = beacon()
 
-            // корпус повёрнут на 180°, чтобы веер золотых панелей смотрел в экран (влево от станции)
-            body?.let { ModelNode(modelInstance = it, autoAnimate = false, rotation = Rotation(y = 180f)) }
+            // корпус: тёмно-титановый ярусный диск с иллюминаторами, шпиль и нижний стержень (без батарей и тарелки)
+            body?.let { ModelNode(modelInstance = it, autoAnimate = false) }
 
             // кольца: вращение вокруг вертикальной оси, среднее — в другую сторону
             ring1?.let { ModelNode(modelInstance = it, autoAnimate = false, rotation = Rotation(y = (t * 24f) % 360f)) }
             ring2?.let { ModelNode(modelInstance = it, autoAnimate = false, rotation = Rotation(y = (-t * 16f) % 360f)) }
             ring3?.let { ModelNode(modelInstance = it, autoAnimate = false, rotation = Rotation(y = (t * 32f) % 360f)) }
 
-            // маячок: зелёный — на базе, красный мигающий — вылетел
-            beaconG?.let { ModelNode(modelInstance = it, autoAnimate = false, isVisible = b < 0.5f) }
+            // маячки пульсируют всегда: зелёный сверху (ровно), красный снизу (чаще, пока помощники вылетели)
+            beaconG?.let { ModelNode(modelInstance = it, autoAnimate = false, isVisible = sin(t * 2.4f) > -0.35f) }
             beaconR?.let {
-                ModelNode(modelInstance = it, autoAnimate = false, isVisible = b >= 0.5f && sin(t * 7f) > 0f)
+                ModelNode(modelInstance = it, autoAnimate = false, isVisible = sin(t * (if (b >= 0.5f) 7f else 3.0f) + 1f) > -0.2f)
             }
         }
     }
