@@ -27,6 +27,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -215,6 +216,8 @@ private fun GpsContent() {
     var fixOk by remember { mutableStateOf(false) }
     var giveUp by remember { mutableStateOf(false) }
     var showEnded by remember { mutableStateOf(false) }
+    // касание экрана при открытой карточке «Координаты» — досрочное закрытие (тайминги шоу не меняются)
+    var panelTapClose by remember { mutableStateOf(false) }
     val linking = phase == GpsPhase.LINKING
 
     // 0 — Земля свободно вращается; 1 — столица страны смотрит на нас
@@ -420,6 +423,11 @@ private fun GpsContent() {
             delay(100)
             waited += 100
         }
+        // ждём указанное время или касания экрана (досрочное закрытие карточки)
+        suspend fun holdPanel(ms: Long) {
+            val t0 = System.currentTimeMillis()
+            while (!panelTapClose && System.currentTimeMillis() - t0 < ms) delay(40)
+        }
         // «повторить сигнал на землю»: Земля приближается 2.5 с (27.5–30 с шоу), карточка выезжает во время приближения и висит 5 с (30–35 с)
         val quick = scenario == 2
         val j1 = launch { lockT.animateTo(1f, tween(if (quick) 600 else 1800, easing = FastOutSlowInEasing)) }
@@ -430,19 +438,23 @@ private fun GpsContent() {
         if (quick) {
             delay(700)
             markerOn = true
+            panelTapClose = false
             panelVisible = true
             phase = GpsPhase.PANEL
-            j1.join()
-            j2.join()
-            delay(GPS_S2_PANEL_MS)
+            // приближение Земли идёт, пока касание не закроет карточку раньше времени
+            while (!panelTapClose && (j1.isActive || j2.isActive)) delay(30)
+            j1.cancel()
+            j2.cancel()
+            holdPanel(GPS_S2_PANEL_MS)
         } else {
             j1.join()
             j2.join()
             markerOn = true
             delay(900)
+            panelTapClose = false
             panelVisible = true
             phase = GpsPhase.PANEL
-            delay(PANEL_MS)
+            holdPanel(PANEL_MS)
         }
         panelVisible = false
         delay(500)
@@ -494,6 +506,10 @@ private fun GpsContent() {
             Modifier
                 .fillMaxWidth()
                 .height(boxH)
+                // касание в любом месте (карта, карточка мимо кнопки): кнопка «поделиться» забирает свой тап сама
+                .pointerInput(panelVisible) {
+                    if (panelVisible) detectTapGestures { panelTapClose = true }
+                }
         ) {
             SatelliteEarthView(
                 linking = linking,
@@ -582,7 +598,7 @@ private fun GpsContent() {
                         InfoRow("Широта", fmtLat(l.latitude))
                         InfoRow("Долгота", fmtLon(l.longitude))
                         InfoRow("Точность", "±${l.accuracy.toInt()} м")
-                        InfoRow("Сигнал (лампа)", gpsSignalText(l.accuracy), gpsLampColor(l.accuracy, false, false))
+                        InfoRow("Сигнал", gpsSignalText(l.accuracy), gpsLampColor(l.accuracy, false, false))
                         InfoRow("Высота", if (l.hasAltitude()) "${l.altitude.toInt()} м" else "недоступно")
                         InfoRow(
                             "Адрес",

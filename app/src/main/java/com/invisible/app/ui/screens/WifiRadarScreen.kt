@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -114,6 +117,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Голубой неон — сканирование эфира. */
@@ -411,8 +415,9 @@ internal fun lightenColor(c: Color, f: Float): Color = colorLerp(c, Color.White,
 internal fun darkenColor(c: Color, f: Float): Color = colorLerp(c, Color.Black, f)
 
 /**
- * Компактная объёмная кнопка: блик сверху, цветная «боковина» и тень снизу.
- * При нажатии лицевая грань продавливается вниз.
+ * Объёмная кнопка: нижняя «ступенька» глубиной 6.dp (своя тень и обводка), выпуклая глянцевая грань с бликом
+ * и обводкой. При тапе грань пружинно вдавливается в ступеньку (spring с лёгким отскоком), при отпускании возвращается.
+ * Состояние вдавливания читается только на этапе компоновки слоя (offset-лямбда), поэтому кадры не перекомпонуются.
  */
 @Composable
 internal fun VolumeButton(
@@ -425,15 +430,23 @@ internal fun VolumeButton(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val depth = 6.dp
-    val sink by animateDpAsState(if (pressed) depth - 1.dp else 0.dp, tween(60), label = "btnSink")
+    val press = animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "btnPress"
+    )
     val shape = RoundedCornerShape(14.dp)
     val base = if (enabled) color else color.copy(alpha = 0.35f)
     val faceBrush = remember(base) {
-        Brush.verticalGradient(listOf(lightenColor(base, 0.45f), base, darkenColor(base, 0.28f)))
+        Brush.verticalGradient(listOf(lightenColor(base, 0.55f), lightenColor(base, 0.10f), base, darkenColor(base, 0.30f)))
+    }
+    val stepBrush = remember(base) {
+        Brush.verticalGradient(listOf(darkenColor(base, 0.45f), darkenColor(base, 0.68f)))
     }
     val borderBrush = remember {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.08f)))
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.95f), Color.White.copy(alpha = 0.10f)))
     }
+    val stepBorder = remember(base) { Brush.verticalGradient(listOf(darkenColor(base, 0.25f), darkenColor(base, 0.75f))) }
 
     Box(
         modifier = modifier.clickable(
@@ -443,32 +456,39 @@ internal fun VolumeButton(
             onClick = onClick
         )
     ) {
-        // нижняя грань + цветная тень
+        // нижняя 3D-ступенька: тень + тёмный корпус + обводка
         Box(
             Modifier
                 .matchParentSize()
                 .padding(top = depth)
-                .shadow(10.dp, shape, ambientColor = base, spotColor = base)
-                .background(darkenColor(base, 0.55f), shape)
+                .shadow(12.dp, shape, ambientColor = base, spotColor = base)
+                .background(stepBrush, shape)
+                .border(1.dp, stepBorder, shape)
         )
-        // лицевая грань
+        // лицевая грань: пружинное вдавливание
         Box(
             modifier = Modifier
                 .padding(bottom = depth)
-                .offset(y = sink)
+                .offset { IntOffset(0, (depth.toPx() * press.value).roundToInt()) }
                 .clip(shape)
                 .background(faceBrush, shape)
-                .border(1.dp, borderBrush, shape)
+                .border(1.2.dp, borderBrush, shape)
                 .drawWithCache {
-                    // блик: кисть и размеры строятся один раз на размер кнопки
+                    // верхний глянцевый блик и нижняя кромка: кисти и размеры строятся один раз на размер кнопки
                     val hl = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.38f), Color.Transparent),
-                        endY = size.height * 0.55f
+                        listOf(Color.White.copy(alpha = 0.50f), Color.White.copy(alpha = 0.06f)),
+                        endY = size.height * 0.52f
                     )
-                    val hlSize = Size(size.width, size.height * 0.55f)
-                    val hlRadius = CornerRadius(14.dp.toPx())
+                    val hlSize = Size(size.width - 8.dp.toPx(), size.height * 0.46f)
+                    val hlTL = Offset(4.dp.toPx(), 2.5.dp.toPx())
+                    val hlRadius = CornerRadius(11.dp.toPx())
+                    val rimY = size.height - 2.dp.toPx()
+                    val rimA = Offset(10.dp.toPx(), rimY)
+                    val rimB = Offset(size.width - 10.dp.toPx(), rimY)
+                    val rimW = 1.5.dp.toPx()
                     onDrawBehind {
-                        drawRoundRect(brush = hl, size = hlSize, cornerRadius = hlRadius)
+                        drawRoundRect(brush = hl, topLeft = hlTL, size = hlSize, cornerRadius = hlRadius)
+                        drawLine(Color.Black.copy(alpha = 0.22f), rimA, rimB, rimW)
                     }
                 }
                 .padding(horizontal = 20.dp, vertical = 11.dp + ButtonExtraHeight / 2),
@@ -1495,7 +1515,7 @@ fun WifiScanScreen(
         playFirst = { AudioEngine.playWifiScan1() },
         playSecond = { AudioEngine.playWifiScan2() },
         device = { aggressive, scanning, c1, c2 ->
-            RouterScanView(
+            CyberRouterView(
                 scanning = scanning,
                 color = c1,
                 color2 = c2,
@@ -1554,8 +1574,8 @@ fun LanScanScreen(
         playFirst = { AudioEngine.playLanScan1() },
         playSecond = { AudioEngine.playLanScan2() },
         device = { aggressive, scanning, c1, c2 ->
-            if (aggressive) LanJellyfishDevice(scanning = scanning, color = c1, color2 = c2)
-            else NetworkScannerView(scanning = scanning, color = c1, color2 = c2)
+            if (aggressive) CyberLanScannerView(scanning = scanning, color = c1, color2 = c2)
+            else CyberLanNodeView(scanning = scanning, color = c1, color2 = c2)
         },
         row = { d ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
