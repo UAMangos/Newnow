@@ -348,7 +348,7 @@ private fun GpsContent() {
         val mode = linkMode
         val t0 = System.currentTimeMillis()
         if (mode == 2) {
-            // оба шоу идут ~10 секунд (8.8 с сцена + 1.2 с приближение), музыка одна и та же длины
+            // сценарий 1 идёт 10 секунд, сценарий 2 — 18 с сцена + 2 с приближение (20 с); музыка по длине совпадает со шоу
             if (scenario == 2) AudioEngine.playGpsScan2() else AudioEngine.playGpsScan1()
             // шоу само ждёт координаты (крутит поиск), поэтому ждём его конца, а не фиксированное время
             val w1 = System.currentTimeMillis()
@@ -417,15 +417,15 @@ private fun GpsContent() {
             delay(100)
             waited += 100
         }
-        // «повторить сигнал на землю»: Земля приближается ~1.2 с, карточка появляется во время приближения и висит 5 с
+        // «повторить сигнал на землю»: Земля приближается 2.0 с (18–20 с шоу), карточка выезжает во время приближения и висит 5 с (20–25 с)
         val quick = scenario == 2
-        val j1 = launch { lockT.animateTo(1f, tween(if (quick) 400 else 1800, easing = FastOutSlowInEasing)) }
+        val j1 = launch { lockT.animateTo(1f, tween(if (quick) 600 else 1800, easing = FastOutSlowInEasing)) }
         val j2 = launch {
             delay(if (quick) 0L else 1500L)
-            zoomT.animateTo(1f, tween(if (quick) 1400 else 2600, easing = FastOutSlowInEasing))
+            zoomT.animateTo(1f, tween(if (quick) 2000 else 2600, easing = FastOutSlowInEasing))
         }
         if (quick) {
-            delay(500)
+            delay(700)
             markerOn = true
             panelVisible = true
             phase = GpsPhase.PANEL
@@ -876,11 +876,11 @@ private fun SatelliteEarthView(
         val tShow = showT.floatValue
         var shX = 0f
         var shY = 0f
-        if (linkMode == 2 && tShow >= GPS_HIT_T && tShow < GPS_HIT_T + 0.8f) {
-            val kq = 1f - (tShow - GPS_HIT_T) / 0.8f
+        if (linkMode == 2 && tShow >= GPS_HIT_T && tShow < GPS_HIT_T + 0.35f) {
+            val kq = 1f - (tShow - GPS_HIT_T) / 0.35f
             val amp = 4.dp.toPx() * kq * kq
-            shX = amp * sin(tShow * 83f)
-            shY = amp * cos(tShow * 71f)
+            shX = amp * sin(clock.floatValue * 52f)
+            shY = amp * cos(clock.floatValue * 44f)
         }
         val ck = clock.floatValue
         val style = GpsSatStyle(
@@ -959,30 +959,32 @@ private const val GPS_SHOW_S = 25f
 private const val GPS_S1_RATE = 2.5f
 
 /**
- * Сценарий 2 («повторить сигнал на землю», станция и три спутника): 25 секунд шкалы шоу проходят за 10.6 с реального
+ * Сценарий 2 («повторить сигнал на землю», станция и три спутника): 25 секунд шкалы шоу проходят за 18.0 с реального
  * времени неравномерно (секунды шкалы → секунды на экране):
- *  1) 0–3.4 → 0–2.6 с: полный облёт Земли главным спутником;
- *  2) 3.4–9.4 → 2.6–5.4: станция выплывает из глубины, зонды ныряют на низкую орбиту и сканируют;
- *  3) 9.4–15.8 → 5.4–7.6: триангуляция тремя спутниками;
- *  4) 15.8–19.45 → 7.6–9.1: энергия, лазер (19.1 шкалы → 8.96 с), вибрация, флаг;
- *  5) 19.45–25 → 9.1–10.6: зонды возвращаются в люк, станция растворяется.
- * Дальше шкала идёт со скоростью 1: Земля приближается 1.4 с (до 12.0 с), карточка висит 5 с.
- * Музыка AudioEngine.playGpsScan2() ровно 12 с, попадание на 8.956 с.
+ *  1) 0–3.4 → 0.0–4.2 с: полный облёт Земли главным спутником и импульс в космос;
+ *  2) 3.4–9.4 → 4.2–9.0: станция выплывает из глубины, зонды ныряют на низкую орбиту и сканируют;
+ *  3) 9.4–15.8 → 9.0–13.0: триангуляция тремя спутниками;
+ *  4) 15.8–19.45 → 13.0–15.5: энергия, лазер (19.1 шкалы → 14.8 с), вибрация, флаг;
+ *  5) 19.45–25 → 15.5–18.0: зонды возвращаются в люк, станция растворяется.
+ * Дальше шкала идёт со скоростью 1: Земля приближается 2.0 с (18.0–20.0 с), карточка «Координаты» висит 5 с
+ * (20.0–25.0 с, это до 32.0 шкалы, см. GPS_S2_HOVER_OFF), потом плавный возврат.
+ * Музыка AudioEngine.playGpsScan2() ровно 20 с, попадание на 14.8 с.
  */
 private fun gpsS2Rate(t: Float): Float = when {
-    t < 3.4f -> 3.4f / 2.6f
-    t < 9.4f -> 6.0f / 2.8f
-    t < 15.8f -> 6.4f / 2.2f
-    t < 19.45f -> 3.65f / 1.5f
-    t < GPS_SHOW_S -> 5.55f / 1.5f
+    t < 3.4f -> 3.4f / 4.2f
+    t < 9.4f -> 6.0f / 4.8f
+    t < 15.8f -> 6.4f / 4.0f
+    t < GPS_HIT_T -> (GPS_HIT_T - 15.8f) / 1.8f
+    t < 19.45f -> (19.45f - GPS_HIT_T) / 0.7f
+    t < GPS_SHOW_S -> 5.55f / 2.5f
     else -> 1f
 }
 
-/** Скорость орбиты (оборотов в секунду) в начале сценария 2: один полный оборот примерно за 2 с. */
-private const val GPS_LAP_SPEED = 0.55f
+/** Скорость орбиты (оборотов в секунду) в начале сценария 2: один полный оборот примерно за 3.3 с. */
+private const val GPS_LAP_SPEED = 0.34f
 
 /** Секунда шкалы, когда главный спутник после шоу отпускает точку зависания и возвращается к орбите (карточка уходит). */
-private const val GPS_S2_HOVER_OFF = 31.4f
+private const val GPS_S2_HOVER_OFF = 32.0f
 
 /** Сколько карточка «Координаты» висит после сценария 2. */
 private const val GPS_S2_PANEL_MS = 5000L
@@ -1182,9 +1184,9 @@ private fun gpsFlight(top: GpsV3, v: GpsV3, f: Float, h: Int): GpsV3 {
 
 // ---------------------------------------------------------------- вибрация при попадании луча
 
-/** Попадание луча в Землю (GPS_HIT_T): короткий удар и два затухающих толчка. Больше нигде в шоу вибрации нет. */
-private val GPS_VIB_HIT_T = longArrayOf(0, 110, 35, 70, 35, 45)
-private val GPS_VIB_HIT_A = intArrayOf(0, 220, 0, 140, 0, 70)
+/** Попадание луча в Землю (GPS_HIT_T, 14.8 с): одна лёгкая вибрация. Больше нигде в шоу вибрации нет. */
+private val GPS_VIB_HIT_T = longArrayOf(0, 90)
+private val GPS_VIB_HIT_A = intArrayOf(0, 110)
 
 private fun gpsVibrator(ctx: Context): Vibrator? = try {
     if (Build.VERSION.SDK_INT >= 31) {
