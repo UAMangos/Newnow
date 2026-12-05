@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.lerp as mix
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.invisible.app.ui.components.frameSeconds
+import com.invisible.app.ui.theme.neonColor
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -669,23 +670,12 @@ private class CyberNodeCache(val u: Float, val w: Float, val h: Float, color: Co
         center = Offset(cx - drPx * 0.30f, domeBase - drPx * 0.62f), radius = drPx * 1.45f
     )
 
-    // энергетическая сфера
+    // энергетическая сфера: тёмная сердцевина (кисть статична), неон считается по времени и рисуется цветом
     val coreC = cam.p(0f, coreMy, 0f)
     val coreR = 0.34f * sc
-    val coreBrush: Brush = Brush.radialGradient(
-        0f to Color.White, 0.30f to lightenColor(color, 0.45f), 0.70f to color, 1f to darkenColor(color2, 0.55f),
-        center = Offset(-coreR * 0.30f, -coreR * 0.34f), radius = coreR * 1.25f
-    )
-    val haloBrush: Brush = Brush.radialGradient(
-        0f to color.copy(alpha = 0.75f), 0.5f to color.copy(alpha = 0.22f), 1f to Color.Transparent,
-        center = Offset.Zero, radius = coreR * 2.7f
-    )
-    val sparkGlow: Brush = Brush.radialGradient(
-        0f to Color.White, 0.4f to color2.copy(alpha = 0.7f), 1f to Color.Transparent,
-        center = Offset.Zero, radius = 6f * u
-    )
-    val floorGlow: Brush = Brush.radialGradient(
-        0f to color.copy(alpha = 0.85f), 1f to Color.Transparent, center = Offset(cx, yLowBot), radius = rLowPx * 1.9f
+    val coreDark: Brush = Brush.radialGradient(
+        0f to Color(0xFF101C2E), 0.55f to Color(0xFF070D18), 1f to Color(0xFF02050A),
+        center = Offset(-coreR * 0.22f, -coreR * 0.26f), radius = coreR * 1.2f
     )
 
     val sWide = Stroke(10f * u, cap = StrokeCap.Round)
@@ -693,6 +683,8 @@ private class CyberNodeCache(val u: Float, val w: Float, val h: Float, color: Co
     val sNeon = Stroke(1.6f * u, cap = StrokeCap.Round)
     val sThin = Stroke(1.2f * u)
     val sRim = Stroke(1.6f * u)
+    val sRimM = Stroke(2.6f * u)
+    val sRimW = Stroke(7f * u)
 
     init {
         for (i in 0 until portN) {
@@ -755,10 +747,15 @@ private fun DrawScope.drawCyberNode(c: CyberNodeCache, ext: Float, t: Float, col
     val breath = 0.5f - 0.5f * cos(t / 4.0f * CTAU)
     val pulse = if (e > 0.5f) 0.55f + 0.45f * (0.5f + 0.5f * sin(t * 5f)) else 0.25f + 0.35f * breath
 
-    // свечение пола под платформой
+    // чёткое отражение и тонкий кант диска на полу (без размытого свечения)
+    val base = lightenColor(color, 0.25f)
     drawOval(
-        c.floorGlow, Offset(cx - c.rLowPx * 1.9f, c.yLowBot - c.rLowPx * 0.62f), Size(c.rLowPx * 3.8f, c.rLowPx * 1.24f),
-        alpha = 0.16f + 0.26f * e
+        base.copy(alpha = 0.30f + 0.30f * e), Offset(cx - c.rLowPx * 1.06f, c.yLowBot - c.rLowPx * 1.06f * sq),
+        Size(c.rLowPx * 2.12f, c.rLowPx * 2.12f * sq), style = c.sThin
+    )
+    drawArc(
+        base.copy(alpha = 0.22f + 0.22f * e), 0f, 180f, false,
+        Offset(cx - c.rLowPx * 0.98f, c.yLowBot + 3f * u - c.rLowPx * 0.98f * sq), Size(c.rLowPx * 1.96f, c.rLowPx * 1.96f * sq), style = c.sNeon
     )
     // расходящиеся 3D-кольца по полу при сканировании
     if (e > 0.01f) {
@@ -828,31 +825,53 @@ private fun DrawScope.drawCyberNode(c: CyberNodeCache, ext: Float, t: Float, col
 
     val core = c.coreC
     val bob = sin(t / 2.8f * CTAU) * u * 1.6f * (1f - e)
+    // плавный зацикленный перелив неона: циан -> синий -> пурпурный -> изумруд (~8 с на цикл)
+    val ph = fr(t * 0.12f)
+    val n1 = neonColor(ph)
+    val n2 = neonColor(fr(ph + 0.5f))
+    val hi = mix(n1, Color.White, 0.55f)
     translate(core.x, core.y + bob) {
-        drawCircle(c.haloBrush, radius = c.coreR * 2.7f, center = Offset.Zero, alpha = 0.25f + 0.75f * pulse)
-        drawCircle(c.coreBrush, radius = c.coreR, center = Offset.Zero)
-        // вращающиеся меридианы и экватор на сфере: эллипс шириной |cos| даёт объёмное вращение
+        val r = c.coreR
+        // мягкое гало (ступени вместо кисти: цвет меняется каждый кадр, объектов не создаём)
+        for (i in 0..3) {
+            drawCircle(n1.copy(alpha = (0.05f + 0.11f * pulse) * (1f - 0.22f * i)), r * (1.30f + 0.42f * i), Offset.Zero)
+        }
+        // тёмная глянцевая сердцевина
+        drawCircle(c.coreDark, radius = r, center = Offset.Zero)
+        // внутреннее энергетическое ядро: пульсирует и переливается
+        drawCircle(n2.copy(alpha = 0.16f + 0.20f * pulse), r * 0.50f, Offset.Zero)
+        drawCircle(n1.copy(alpha = 0.40f + 0.35f * pulse), r * 0.26f, Offset.Zero)
+        drawCircle(hi.copy(alpha = 0.70f + 0.30f * pulse), r * 0.11f, Offset.Zero)
+        // неоновый ободок Френеля: от широкой мягкой полосы к тонкой яркой кромке
+        drawCircle(n1.copy(alpha = 0.16f), r * 0.90f, Offset.Zero, style = c.sRimW)
+        drawCircle(n1.copy(alpha = 0.40f), r * 0.95f, Offset.Zero, style = c.sRimM)
+        drawCircle(mix(n1, Color.White, 0.25f).copy(alpha = 0.95f), r * 0.99f, Offset.Zero, style = c.sThin)
+        // цветной рефлекс снизу (второй цвет перелива)
+        drawArc(n2.copy(alpha = 0.55f), 20f, 140f, false, Offset(-r * 0.84f, -r * 0.84f), Size(r * 1.68f, r * 1.68f), style = c.sNeon)
+        // вращающиеся меридианы на сфере: эллипс шириной |cos| даёт объёмное вращение
         for (k in 0..1) {
             val cw = abs(cos(t * (1.1f + 0.9f * e) + k * 1.4f))
             if (cw > 0.05f) {
                 drawArc(
-                    Color.White.copy(alpha = 0.18f + 0.30f * cw), 0f, 360f, false,
-                    Offset(-c.coreR * cw, -c.coreR), Size(c.coreR * 2f * cw, c.coreR * 2f), style = c.sThin
+                    (if (k == 0) n1 else n2).copy(alpha = 0.22f + 0.40f * cw), 0f, 360f, false,
+                    Offset(-r * cw, -r), Size(r * 2f * cw, r * 2f), style = c.sThin
                 )
             }
         }
-        drawOval(Color.White.copy(alpha = 0.22f), Offset(-c.coreR, -c.coreR * sq), Size(c.coreR * 2f, c.coreR * 2f * sq), style = c.sThin)
-        drawCircle(Color.White.copy(alpha = 0.30f + 0.30f * pulse), radius = c.coreR * 0.14f, center = Offset(-c.coreR * 0.34f, -c.coreR * 0.36f))
+        drawOval((if (e > 0.5f) n2 else n1).copy(alpha = 0.30f), Offset(-r, -r * sq), Size(r * 2f, r * 2f * sq), style = c.sThin)
+        // блик
+        drawCircle(Color.White.copy(alpha = 0.40f + 0.25f * pulse), radius = r * 0.13f, center = Offset(-r * 0.34f, -r * 0.40f))
     }
-    // искры вокруг ядра
+    // искры вокруг ядра: цвета разнесены по фазе перелива
     for (k in 0..6) {
         val a = t * (0.8f + 0.2f * (k % 3)) * (1f + e) + k * 0.9f
         val rr = c.coreR * (1.6f + 0.25f * (k % 3))
         val sx = core.x + cos(a) * rr
         val sy = core.y + sin(a) * rr * 0.55f - c.coreR * 0.2f
-        translate(sx, sy) {
-            drawCircle(c.sparkGlow, radius = (3f + (k % 3)) * u, center = Offset.Zero, alpha = 0.40f + 0.50f * (0.5f + 0.5f * sin(t * 3f + k)))
-        }
+        val sa = 0.40f + 0.50f * (0.5f + 0.5f * sin(t * 3f + k))
+        val sc2 = neonColor(fr(ph + k * 0.14f))
+        drawCircle(sc2.copy(alpha = 0.28f * sa), (3.6f + (k % 3)) * u, Offset(sx, sy))
+        drawCircle(mix(sc2, Color.White, 0.6f).copy(alpha = sa), (1.3f + 0.4f * (k % 3)) * u, Offset(sx, sy))
     }
     nodeRing(c, 0.42f, 1.22f, t * 0.9f * spin, color, e, 1)
     nodeRing(c, 0.54f, 0.35f, -t * 1.3f * spin, color2, e, 1)
